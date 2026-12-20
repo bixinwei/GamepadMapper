@@ -33,10 +33,10 @@ private:
         if(!addr || type<=0 || type>=JJ_Search_Type_Max) return false;
         natural_t depth=0;
         for(unsigned i=0;i<32;i++) {
-            mach_vm_address_t base=addr;mach_vm_size_t size=0;
+            vm_address_t base=(vm_address_t)addr;vm_size_t size=0;
             vm_region_submap_info_data_64_t info={0};
             mach_msg_type_number_t count=VM_REGION_SUBMAP_INFO_COUNT_64;
-            kern_return_t r=mach_vm_region_recurse(mach_task_self(),&base,&size,&depth,(vm_region_recurse_info_t)&info,&count);
+            kern_return_t r=vm_region_recurse_64(mach_task_self(),&base,&size,&depth,(vm_region_info_t)&info,&count);
             if(r!=KERN_SUCCESS || addr<base || addr-base>=size) return false;
             if(info.is_submap) {++depth;continue;}
             if((uint64_t)JJ_Search_Type_Len[type]>size-(addr-base) ||
