@@ -66,3 +66,47 @@ GMPoint gm_touch_point(GMPoint p, GMRect window, bool rotate180) {
 bool gm_touch_repair_side(GMTouchSide configured, GMTouchSide current) {
     return configured>=GM_TOUCH_LEFT && configured<=GM_TOUCH_UNKNOWN && configured==current;
 }
+
+GMStickSample gm_stick_advanced(GMStickFilter *state, double x, double y,
+    double inner, double outer, double sensitivity, double power, double smoothingMs, double dt) {
+    GMStickFilter prior=*state;
+    if (!isfinite(x) || !isfinite(y)) {
+        *state=(GMStickFilter){{0,0},false}; return (GMStickSample){{0,0},false};
+    }
+    inner=gm_clamp(inner,0,.5); outer=gm_clamp(outer,inner+.05,1);
+    double r=hypot(x,y);
+    bool active=isfinite(r) && r>(prior.active?inner*.65:inner);
+    if(!active || r<=inner) {
+        // Immediate stop/neutral; preserve a held contact in the hysteresis band.
+        *state=(GMStickFilter){{0,0},active}; return (GMStickSample){{0,0},active};
+    }
+    double m=pow(gm_clamp((r-inner)/(outer-inner),0,1),gm_clamp(power,.5,3));
+    m=gm_clamp(m*gm_clamp(sensitivity,.3,2.5),0,1);
+    GMPoint target={x/r*m,-y/r*m};
+    // A fresh press or a deliberate large/reversed motion should not be delayed.
+    double diff=hypot(target.x-prior.vector.x,target.y-prior.vector.y);
+    double dot=target.x*prior.vector.x+target.y*prior.vector.y;
+    double tau=gm_clamp(smoothingMs,0,45)/1000;
+    if (prior.active && tau>0 && diff<.42 && dot>0) {
+        tau*=1-gm_clamp(diff/.42,0,.85);
+        double alpha=-expm1(-gm_clamp(dt,0,.05)/tau);
+        target=(GMPoint){prior.vector.x+(target.x-prior.vector.x)*alpha,
+                         prior.vector.y+(target.y-prior.vector.y)*alpha};
+    }
+    *state=(GMStickFilter){target,true};
+    return (GMStickSample){target,true};
+}
+double gm_recoil_delta(GMRecoil *state, bool firing, double now, double dt,
+    double delayMs, double pointsPerSecond, bool reverse) {
+    if (!firing || !isfinite(now)) { *state=(GMRecoil){false,0};return 0; }
+    if (!state->active || now<state->started) {
+        *state=(GMRecoil){true,now};
+    }
+    double delay=gm_clamp(delayMs,0,500)/1000;
+    double elapsed=gm_clamp(now-(state->started+delay),0,gm_clamp(dt,0,.05));
+    return elapsed*gm_clamp(pointsPerSecond,0,10000)*(reverse?-1:1);
+}
+GMPoint gm_camera_delta(GMPoint stick,double radius,double verticalScale,double dt,double recoilDelta) {
+    double scale=gm_clamp(radius,0,10000)*4*gm_clamp(dt,0,.05);
+    return (GMPoint){stick.x*scale,stick.y*scale*gm_clamp(verticalScale,.4,2.0)+(isfinite(recoilDelta)?recoilDelta:0)};
+}

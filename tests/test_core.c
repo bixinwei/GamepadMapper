@@ -105,5 +105,54 @@ int main(void) {
     assert(!gm_touch_repair_side(GM_TOUCH_UNKNOWN,GM_TOUCH_LEFT));
     assert(!gm_touch_repair_side(GM_TOUCH_LEFT,GM_TOUCH_UNKNOWN));
     assert(gm_touch_repair_side(GM_TOUCH_UNKNOWN,GM_TOUCH_UNKNOWN));
+    // Separate profiles, radial curve, saturation, and immediate neutral.
+    GMStickFilter left={0}, rightFilter={0};
+    GMStickSample l=gm_stick_advanced(&left,.5,0,.15,.97,1,1,12,1./60);
+    GMStickSample q=gm_stick_advanced(&rightFilter,.5,0,.15,.97,1,1.45,12,1./60);
+    assert(l.active && q.active && q.vector.x<l.vector.x);
+    q=gm_stick_advanced(&rightFilter,.98,0,.15,.97,1,1.45,12,1./60);
+    assert(fabs(q.vector.x-1)<1e-9);
+    q=gm_stick_advanced(&rightFilter,-1,0,.15,.97,1,1.45,45,1./120);
+    assert(q.vector.x==-1); // deliberate reversal is never delayed
+    q=gm_stick_advanced(&rightFilter,0,0,.15,.97,1,1.45,45,1./120);
+    assert(!q.active && q.vector.x==0 && q.vector.y==0);
+    q=gm_stick_advanced(&rightFilter,.18,0,.15,.97,1,1,12,1./120);assert(q.active);
+    q=gm_stick_advanced(&rightFilter,.12,0,.15,.97,1,1,12,1./120);assert(q.active && q.vector.x==0);
+    q=gm_stick_advanced(&rightFilter,.05,0,.15,.97,1,1,12,1./120);assert(!q.active);
+    q=gm_stick_advanced(&rightFilter,1,1,.15,.97,1,1.45,12,1./120);
+    assert(fabs(hypot(q.vector.x,q.vector.y)-1)<1e-9);
+    q=gm_stick_advanced(&rightFilter,NAN,0,.15,.97,1,1,12,1./120); assert(!q.active && q.vector.x==0);
+    // Small input jitter is damped at high refresh, while a large move and release remain immediate.
+    GMStickFilter noisy={0}, direct={0};
+    gm_stick_advanced(&noisy,.5,0,.1,1,1,1,45,1./120);
+    gm_stick_advanced(&direct,.5,0,.1,1,1,1,0,1./120);
+    q=gm_stick_advanced(&noisy,.52,0,.1,1,1,1,45,1./120);
+    l=gm_stick_advanced(&direct,.52,0,.1,1,1,1,0,1./120);
+    assert(q.vector.x<l.vector.x && q.vector.x>(.5-.1)/.9);
+    q=gm_stick_advanced(&noisy,1,0,.1,1,1,1,45,1./120);assert(q.vector.x==1);
+    q=gm_stick_advanced(&noisy,0,0,.1,1,1,1,45,1./120);assert(!q.active && q.vector.x==0);
+    // Integrated time after the start delay is independent of display cadence.
+    for(int hz=30;hz<=120;hz*=2) {
+        GMRecoil rc={0}; double t=2, sum=0, dt=1.0/hz;
+        assert(gm_recoil_delta(&rc,true,t,dt,150,42,false)==0);
+        for(int i=1;i<=hz*3;i++) {
+            double dy=gm_recoil_delta(&rc,true,t+i*dt,dt,150,42,false);
+            sum+=dy;
+            if(i*dt<=.15) assert(dy<1e-9);
+            assert(dy<=42*dt+1e-9);
+        }
+        assert(fabs(sum-42*2.85)<1e-6);
+        assert(gm_recoil_delta(&rc,false,t+3+dt,dt,150,42,false)==0 && !rc.active);
+        assert(gm_recoil_delta(&rc,true,t+4,dt,150,42,false)==0);
+        assert(gm_recoil_delta(&rc,false,t+4+dt,dt,150,42,false)==0);
+        // Manual aim continues when compensation stops, and horizontal input is unaffected.
+        GMPoint both=gm_camera_delta((GMPoint){.6,-.5},50,1.2,dt,3),
+                manual=gm_camera_delta((GMPoint){.6,-.5},50,1.2,dt,0);
+        assert(fabs(both.x-manual.x)<1e-9 && fabs(both.y-manual.y-3)<1e-9);
+        // A reversed compensation applies in the opposite direction.
+        assert(gm_recoil_delta(&rc,true,t+5,dt,0,42,true)==0);
+        assert(gm_recoil_delta(&rc,true,t+5+dt,dt,0,42,true)<0);
+    }
+    puts("PASS: advanced stick shaping, independent curves, deadzone hysteresis, adaptive jitter suppression and immediate release; 30/60/120 Hz compensation time integration, fire stop/restart, directional mix and reverse");
     puts("PASS: left-stick hysteresis, stable hold refresh at 30/60/120 Hz; stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity; fast tap deadlines at 30/60/120 Hz; touch correction geometry, current/previous deltas, per-landscape-side gating and default off");
 }

@@ -25,4 +25,14 @@ GMPoint gm_touch_point(GMPoint p, GMRect window, bool rotate180);
 // Only the explicitly selected landscape direction is repaired.
 typedef enum { GM_TOUCH_OFF=0, GM_TOUCH_LEFT, GM_TOUCH_RIGHT, GM_TOUCH_UNKNOWN } GMTouchSide;
 bool gm_touch_repair_side(GMTouchSide configured, GMTouchSide current);
+// Per-stick radial input shaping and short, frame-rate-independent smoothing.
+typedef struct { GMPoint vector; bool active; } GMStickFilter;
+GMStickSample gm_stick_advanced(GMStickFilter *state, double x, double y,
+    double inner, double outer, double sensitivity, double power, double smoothingMs, double dt);
+// Integrate only the time spent actively firing beyond the user-selected delay.
+typedef struct { bool active; double started; } GMRecoil;
+double gm_recoil_delta(GMRecoil *state, bool firing, double now, double dt,
+    double delayMs, double pointsPerSecond, bool reverse);
+// Combine manual camera motion and compensation without starting a second contact.
+GMPoint gm_camera_delta(GMPoint stick, double radius, double verticalScale, double dt, double recoilDelta);
 #endif
