@@ -96,17 +96,97 @@ GMStickSample gm_stick_advanced(GMStickFilter *state, double x, double y,
     *state=(GMStickFilter){target,true};
     return (GMStickSample){target,true};
 }
-double gm_recoil_delta(GMRecoil *state, bool firing, double now, double dt,
-    double delayMs, double pointsPerSecond, bool reverse) {
-    if (!firing || !isfinite(now)) { *state=(GMRecoil){false,0};return 0; }
-    if (!state->active || now<state->started) {
-        *state=(GMRecoil){true,now};
-    }
-    double delay=gm_clamp(delayMs,0,500)/1000;
-    double elapsed=gm_clamp(now-(state->started+delay),0,gm_clamp(dt,0,.05));
-    return elapsed*gm_clamp(pointsPerSecond,0,10000)*(reverse?-1:1);
+// Piecewise calibration preserves the physical endpoints even on an asymmetric stick.
+GMPoint gm_calibrate_axes(double x,double y,double cx,double cy) {
+    if (!isfinite(x)||!isfinite(y)) return (GMPoint){0,0};
+    cx=gm_clamp(cx,-.25,.25); cy=gm_clamp(cy,-.25,.25);
+    x=gm_clamp(x,-1,1)-cx; y=gm_clamp(y,-1,1)-cy;
+    return (GMPoint){gm_clamp(x/(x>=0?1-cx:1+cx),-1,1),
+                     gm_clamp(y/(y>=0?1-cy:1+cy),-1,1)};
 }
-GMPoint gm_camera_delta(GMPoint stick,double radius,double verticalScale,double dt,double recoilDelta) {
+GMStickSample gm_stick_pro(GMStickFilter *state,double x,double y,GMStickConfig c,double dt) {
+    if (!isfinite(x)||!isfinite(y)) {
+        *state=(GMStickFilter){0}; return (GMStickSample){0};
+    }
+    GMPoint raw=gm_calibrate_axes(x,y,c.centerX,c.centerY);
+    double r=hypot(raw.x,raw.y);
+    double inner=gm_clamp(c.inner,.0,.5), outer=gm_clamp(c.outer,inner+.05,1);
+    bool active=r>(state->active?inner*.70:inner) && r>1e-9;
+    if (!active) { *state=(GMStickFilter){0}; return (GMStickSample){0}; }
+    // LS may retain a small travel floor while hysteresis keeps the contact alive.
+    // RS uses zero floor by default; it cannot drift inside its deadzone.
+    double m=pow(gm_clamp((r-inner)/(outer-inner),0,1),gm_clamp(c.power,.5,3));
+    m=gm_clamp(m*gm_clamp(c.sensitivity,.3,2.5),0,1);
+    double floor=gm_clamp(c.minimum,0,.5);
+    if(floor>0) m=floor+(1-floor)*m;
+    GMPoint target={raw.x/r*m*(c.invertX?-1:1),-raw.y/r*m*(c.invertY?-1:1)};
+    // Elliptical sensitivity, still clipped to a unit circle for virtual joystick mode.
+    target.y*=gm_clamp(c.vertical,.4,2);
+    double len=hypot(target.x,target.y);
+    if(len>1) { target.x/=len; target.y/=len; }
+    GMPoint prior=state->vector;
+    double diff=hypot(target.x-prior.x,target.y-prior.y), dot=target.x*prior.x+target.y*prior.y;
+    double tau=gm_clamp(c.smoothingMs,0,45)/1000;
+    // Never smooth through center, a reversal, an intentional large flick, or endpoint saturation.
+    if (state->active && tau>0 && diff<.30 && dot>0 && m<.999 &&
+        hypot(target.x,target.y)>1e-7) {
+        tau*=1-gm_clamp(diff/.30,0,.85);
+        double alpha=-expm1(-gm_clamp(dt,0,.05)/tau);
+        target=(GMPoint){prior.x+(target.x-prior.x)*alpha,prior.y+(target.y-prior.y)*alpha};
+    }
+    *state=(GMStickFilter){target,true};
+    return (GMStickSample){target,true};
+}
+GMPoint gm_drag_target(GMPoint center,GMPoint vector,double radius,GMRect limits) {
+    GMPoint delta={vector.x*radius,vector.y*radius};
+    return gm_swipe_step(center,delta,limits).next; // clip along the ray, not each axis
+}
+double gm_frame_dt(double elapsed,double nominal) {
+    nominal=(!isfinite(nominal)||nominal<=0)?1./60:gm_clamp(nominal,1./240,1./24);
+    if (!isfinite(elapsed)||elapsed<=0||elapsed>.10) return nominal;
+    return gm_clamp(elapsed,0,.05);
+}
+GMPoint gm_camera_delta(GMPoint stick,double radius,double verticalScale,double dt) {
     double scale=gm_clamp(radius,0,10000)*4*gm_clamp(dt,0,.05);
-    return (GMPoint){stick.x*scale,stick.y*scale*gm_clamp(verticalScale,.4,2.0)+(isfinite(recoilDelta)?recoilDelta:0)};
+    return (GMPoint){stick.x*scale,stick.y*scale*gm_clamp(verticalScale,.4,2.0)};
+}
+GMPoint gm_camera_seed(GMPoint anchor,GMRect limits,GMPoint delta,bool longStroke) {
+    anchor=gm_swipe_step(anchor,(GMPoint){0,0},limits).next;
+    if (!longStroke || !isfinite(delta.x)||!isfinite(delta.y)) return anchor;
+    double mag=hypot(delta.x,delta.y);
+    if (mag<1e-9) return anchor;
+    GMPoint unit={delta.x/mag,delta.y/mag};
+    // Project backwards along the real swipe direction. Use a small margin from the edge.
+    double back=2*hypot(limits.maxX-limits.minX,limits.maxY-limits.minY);
+    GMPoint edge=gm_swipe_step(anchor,(GMPoint){-unit.x*back,-unit.y*back},limits).next;
+    double dist=hypot(edge.x-anchor.x,edge.y-anchor.y);
+    double inset=fmin(3,dist*.10);
+    return gm_swipe_step(edge,(GMPoint){unit.x*inset,unit.y*inset},limits).next;
+}
+GMCameraPlan gm_camera_plan(GMPoint from,GMPoint anchor,GMPoint delta,GMRect limits,bool longStroke,bool paced) {
+    GMCameraPlan p={0}; p.remaining=delta;
+    if(!isfinite(delta.x)||!isfinite(delta.y)||!isfinite(from.x)||!isfinite(from.y)||
+       !isfinite(anchor.x)||!isfinite(anchor.y)||limits.maxX<=limits.minX||limits.maxY<=limits.minY) {
+        p.remaining=(GMPoint){0,0}; return p;
+    }
+    bool restart=false;
+    from=gm_swipe_step(from,(GMPoint){0,0},limits).next;
+    while (p.count<GM_CAMERA_SEGMENTS && hypot(p.remaining.x,p.remaining.y)>1e-7) {
+        GMSwipeStep step=gm_swipe_step(from,p.remaining,limits);
+        // Keep an initial zero-length segment only when the boundary requires an explicit restart.
+        if (hypot(step.next.x-from.x,step.next.y-from.y)>1e-7 || (!p.count&&step.clipped))
+            p.segments[p.count++]=(GMCameraSegment){from,step.next,restart};
+        p.remaining=step.remaining;
+        if(!step.clipped || hypot(p.remaining.x,p.remaining.y)<=1e-7) { p.remaining=(GMPoint){0,0}; break; }
+        p.rolloverNeeded=true;
+        if(paced) break; // let a frame-based game observe End before a future Began
+        GMPoint seed=gm_camera_seed(anchor,limits,p.remaining,longStroke);
+        GMSwipeStep probe=gm_swipe_step(seed,p.remaining,limits);
+        if (hypot(probe.next.x-seed.x,probe.next.y-seed.y)<=1e-7) break;
+        from=seed; restart=true;
+    }
+    return p;
+}
+bool gm_hold_ready(unsigned long long frame,unsigned long long began,unsigned settleFrames) {
+    return frame>=began && frame-began>=settleFrames;
 }

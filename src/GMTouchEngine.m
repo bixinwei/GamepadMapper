@@ -52,6 +52,7 @@ static BOOL ResolveHID(void) {
 @property(nonatomic) uint32_t nextIdentifier;
 @property(nonatomic) BOOL dirty;
 @property(nonatomic) BOOL sending;
+@property(nonatomic) BOOL cancelPending;
 @end
 @implementation GMTouchEngine
 - (instancetype)init { if ((self=[super init])) { _contacts=[NSMutableDictionary new]; _nextIdentifier=1; } return self; }
@@ -79,7 +80,12 @@ static BOOL ResolveHID(void) {
         GMINT(t,"setTapCount:",1);
         GMDUB(t,"setTimestamp:",NSProcessInfo.processInfo.systemUptime);
         if (Has(t,@"setIsTap:")) GMBOOL(t,"setIsTap:",YES);
-        if (Has(t,@"_setIsFirstTouchForView:")) GMBOOL(t,"_setIsFirstTouchForView:",YES);
+        if (Has(t,@"_setIsFirstTouchForView:")) {
+            BOOL first=YES;
+            for (GMContact *existing in self.contacts.allValues) if (existing.touch.view==hit &&
+                existing.phase!=UITouchPhaseCancelled && existing.phase!=UITouchPhaseEnded) { first=NO; break; }
+            GMBOOL(t,"_setIsFirstTouchForView:",first);
+        }
         if (Has(t,@"setGestureView:")) GMOBJ(t,"setGestureView:",hit);
         GMContact *c=[GMContact new]; c.touch=t; c.point=p; c.phase=UITouchPhaseBegan;
         c.identifier=self.nextIdentifier++; if (!self.nextIdentifier) self.nextIdentifier=1;
@@ -109,7 +115,10 @@ static BOOL ResolveHID(void) {
         if (!event || !Has(event,@"_clearTouches") || !Has(event,@"_addTouch:forDelayedDelivery:") || !Has(event,@"_setHIDEvent:")) {
             [self fail:@"UIEvent 触摸构建方法不可用"]; return NO;
         }
-        NSArray<NSString *> *keys=[self.contacts.allKeys sortedArrayUsingSelector:@selector(compare:)];
+        NSArray<NSString *> *keys=[self.contacts.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a,NSString *b) {
+            uint32_t x=self.contacts[a].identifier,y=self.contacts[b].identifier;
+            return x<y?NSOrderedAscending:(x>y?NSOrderedDescending:NSOrderedSame);
+        }];
         uint64_t ts=mach_absolute_time(); BOOL anyDown=NO;
         for (NSString *k in keys) { UITouchPhase p=self.contacts[k].phase; if (p!=UITouchPhaseEnded && p!=UITouchPhaseCancelled) anyDown=YES; }
         // 3 = hand transducer; 0xB0019 = display integrated field.
@@ -142,10 +151,23 @@ static BOOL ResolveHID(void) {
         }
         self.dirty=NO; return YES;
     } @catch (NSException *e) { [self fail:[NSString stringWithFormat:@"发送触摸失败：%@",e.reason ?: e.name]]; return NO; }
-    @finally { if (root) CFRelease(root); self.sending=NO; }
+    @finally { if (root) CFRelease(root); self.sending=NO; if(self.cancelPending) { self.cancelPending=NO; [self cancelAll]; } }
+}
+- (NSUInteger)retireStaleInWindow:(UIWindow *)window {
+    if(self.sending||self.failure||!self.contacts.count) return 0;
+    NSUInteger count=0;
+    for(NSString *key in [self.contacts.allKeys copy]) {
+        GMContact *c=self.contacts[key]; UIView *v=c.touch.view;
+        if(c.touch.window==window && v && (v==window||v.window==window)) continue;
+        count++;
+        if(c.emitted) { c.phase=UITouchPhaseCancelled; self.dirty=YES; }
+        else [self.contacts removeObjectForKey:key];
+    }
+    if(count) [self flush];
+    return count;
 }
 - (void)cancelAll {
-    if (self.sending) return;
+    if (self.sending) { self.cancelPending=YES; return; }
     for (NSString *k in [self.contacts.allKeys copy]) {
         GMContact *c=self.contacts[k];
         if (!c.emitted) [self.contacts removeObjectForKey:k];

@@ -29,10 +29,29 @@ bool gm_touch_repair_side(GMTouchSide configured, GMTouchSide current);
 typedef struct { GMPoint vector; bool active; } GMStickFilter;
 GMStickSample gm_stick_advanced(GMStickFilter *state, double x, double y,
     double inner, double outer, double sensitivity, double power, double smoothingMs, double dt);
-// Integrate only the time spent actively firing beyond the user-selected delay.
-typedef struct { bool active; double started; } GMRecoil;
-double gm_recoil_delta(GMRecoil *state, bool firing, double now, double dt,
-    double delayMs, double pointsPerSecond, bool reverse);
-// Combine manual camera motion and compensation without starting a second contact.
-GMPoint gm_camera_delta(GMPoint stick, double radius, double verticalScale, double dt, double recoilDelta);
+// Independent normalized stick configuration, calibrated center and optional LS travel floor.
+typedef struct {
+    double inner, outer, sensitivity, power, smoothingMs;
+    double centerX, centerY, minimum, vertical;
+    bool invertX, invertY;
+} GMStickConfig;
+GMPoint gm_calibrate_axes(double x,double y,double centerX,double centerY);
+GMStickSample gm_stick_pro(GMStickFilter *state,double x,double y,GMStickConfig cfg,double dt);
+GMPoint gm_drag_target(GMPoint center,GMPoint vector,double radius,GMRect limits);
+double gm_frame_dt(double elapsed,double nominal);
+GMPoint gm_camera_delta(GMPoint stick,double radius,double verticalScale,double dt);
+// Plan a camera path in window coordinates. Each segment is a real straight drag.
+// A restart indicates End -> Began at start before delivering the next segment.
+#define GM_CAMERA_SEGMENTS 8
+typedef struct { GMPoint start, end; bool restart; } GMCameraSegment;
+typedef struct {
+    GMCameraSegment segments[GM_CAMERA_SEGMENTS];
+    size_t count;
+    GMPoint remaining;
+    bool rolloverNeeded;
+} GMCameraPlan;
+GMPoint gm_camera_seed(GMPoint anchor,GMRect limits,GMPoint delta,bool longStroke);
+GMCameraPlan gm_camera_plan(GMPoint from,GMPoint anchor,GMPoint delta,GMRect limits,
+                           bool longStroke,bool paced);
+bool gm_hold_ready(unsigned long long frame,unsigned long long began,unsigned settleFrames);
 #endif

@@ -131,28 +131,94 @@ int main(void) {
     assert(q.vector.x<l.vector.x && q.vector.x>(.5-.1)/.9);
     q=gm_stick_advanced(&noisy,1,0,.1,1,1,1,45,1./120);assert(q.vector.x==1);
     q=gm_stick_advanced(&noisy,0,0,.1,1,1,1,45,1./120);assert(!q.active && q.vector.x==0);
-    // Integrated time after the start delay is independent of display cadence.
-    for(int hz=30;hz<=120;hz*=2) {
-        GMRecoil rc={0}; double t=2, sum=0, dt=1.0/hz;
-        assert(gm_recoil_delta(&rc,true,t,dt,150,42,false)==0);
-        for(int i=1;i<=hz*3;i++) {
-            double dy=gm_recoil_delta(&rc,true,t+i*dt,dt,150,42,false);
-            sum+=dy;
-            if(i*dt<=.15) assert(dy<1e-9);
-            assert(dy<=42*dt+1e-9);
-        }
-        assert(fabs(sum-42*2.85)<1e-6);
-        assert(gm_recoil_delta(&rc,false,t+3+dt,dt,150,42,false)==0 && !rc.active);
-        assert(gm_recoil_delta(&rc,true,t+4,dt,150,42,false)==0);
-        assert(gm_recoil_delta(&rc,false,t+4+dt,dt,150,42,false)==0);
-        // Manual aim continues when compensation stops, and horizontal input is unaffected.
-        GMPoint both=gm_camera_delta((GMPoint){.6,-.5},50,1.2,dt,3),
-                manual=gm_camera_delta((GMPoint){.6,-.5},50,1.2,dt,0);
-        assert(fabs(both.x-manual.x)<1e-9 && fabs(both.y-manual.y-3)<1e-9);
-        // A reversed compensation applies in the opposite direction.
-        assert(gm_recoil_delta(&rc,true,t+5,dt,0,42,true)==0);
-        assert(gm_recoil_delta(&rc,true,t+5+dt,dt,0,42,true)<0);
+    puts("PASS: legacy trigger, stick hysteresis, touch repair, fast tap and camera geometry regressions");
+    // New production input model: explicit calibration, inversion, floor, and frame-safe release.
+    GMStickConfig lc={.inner=.12,.outer=.95,.sensitivity=1,.power=1,.smoothingMs=8,.minimum=.08,.vertical=1};
+    GMStickConfig rc={.inner=.12,.outer=.95,.sensitivity=1,.power=1.6,.smoothingMs=10,.vertical=1};
+    GMPoint corrected=gm_calibrate_axes(.08,-.05,.08,-.05);
+    assert(hypot(corrected.x,corrected.y)<1e-12);
+    corrected=gm_calibrate_axes(1,-1,.08,-.05);
+    assert(corrected.x==1&&corrected.y==-1);
+    GMStickFilter a={0},b={0};
+    lc.centerX=.08; lc.centerY=-.05;
+    for(int i=0;i<200;i++) {
+        GMStickSample z=gm_stick_pro(&a,.08+(i%2?.02:-.02),-.05,lc,1./120);
+        assert(!z.active && !gm_stick_active(z.vector));
     }
-    puts("PASS: advanced stick shaping, independent curves, deadzone hysteresis, adaptive jitter suppression and immediate release; 30/60/120 Hz compensation time integration, fire stop/restart, directional mix and reverse");
-    puts("PASS: left-stick hysteresis, stable hold refresh at 30/60/120 Hz; stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity; fast tap deadlines at 30/60/120 Hz; touch correction geometry, current/previous deltas, per-landscape-side gating and default off");
+    lc.centerX=lc.centerY=0;
+    l=gm_stick_pro(&a,.121,0,lc,1./120); assert(l.active&&l.vector.x>=.08);
+    for(int i=0;i<600;i++) {
+        l=gm_stick_pro(&a,i%2?.115:.125,0,lc,1./120);
+        assert(l.active&&l.vector.x>=.08);
+    }
+    l=gm_stick_pro(&a,0,0,lc,1./120); assert(!l.active&&l.vector.x==0);
+    q=gm_stick_pro(&b,.121,0,rc,1./120); assert(q.active&&q.vector.x<.001);
+    q=gm_stick_pro(&b,.110,0,rc,1./120); assert(q.active&&!gm_stick_active(q.vector));
+    q=gm_stick_pro(&b,.5,0,rc,1./120); assert(q.vector.x>0&&q.vector.x<.5);
+    q=gm_stick_pro(&b,-1,0,rc,1./120); assert(q.vector.x==-1);
+    q=gm_stick_pro(&b,0,0,rc,1./120); assert(!q.active&&q.vector.x==0);
+    rc.invertX=rc.invertY=true; q=gm_stick_pro(&b,1,1,rc,1./120);
+    assert(q.vector.x<0&&q.vector.y>0&&fabs(hypot(q.vector.x,q.vector.y)-1)<1e-10);
+    rc.invertX=rc.invertY=false;
+    assert(!gm_stick_pro(&b,NAN,0,rc,1./60).active);
+    // Free direction is preserved even if joystick marker is close to the edge.
+    GMPoint clippedRay=gm_drag_target((GMPoint){95,50},(GMPoint){.8,.6},20,(GMRect){0,0,100,100});
+    assert(fabs(clippedRay.x-100)<1e-9&&fabs(clippedRay.y-53.75)<1e-9);
+    // Compatibility mode gives game one observed frame at initial center.
+    assert(!gm_hold_ready(10,10,1)); assert(gm_hold_ready(11,10,1));
+    assert(gm_hold_ready(10,10,0)); assert(!gm_hold_ready(9,10,1));
+    assert(fabs(gm_frame_dt(.2,1./60)-1./60)<1e-10);
+    assert(fabs(gm_frame_dt(1./120,1./120)-1./120)<1e-10);
+    puts("PASS: calibrated neutral and asymmetric endpoints, LS stable low-amplitude hold, RS deadzone/no drift, independent inversion, immediate release/reversal, directional edge clipping, contact warmup and stall handling");
+
+    // Identical cumulative aim motion at 30/60/120 Hz with no sub-point quantization.
+    for(int hz=30;hz<=120;hz*=2) {
+        GMPoint sum={0,0};
+        for(int frame=0;frame<hz*60;frame++) {
+            GMPoint d=gm_camera_delta((GMPoint){.003,-.07},40,1.25,1./hz);
+            sum.x+=d.x;sum.y+=d.y;
+        }
+        assert(fabs(sum.x-28.8)<1e-7&&fabs(sum.y+840)<1e-7);
+    }
+    // Long-stroke mode more than doubles available travel for asymmetric marker positions.
+    GMRect zone={2,2,398,298}; GMPoint home={300,150};
+    unsigned counts[2]={0};
+    for(int mode=0;mode<2;mode++) {
+        GMPoint point=home; double sum=0;
+        for(int frame=0;frame<120*180;frame++) {
+            GMPoint requested=gm_camera_delta((GMPoint){1,0},60,1,1./120);
+            GMCameraPlan plan=gm_camera_plan(point,home,requested,zone,mode,false);
+            assert(plan.count&&fabs(plan.remaining.x)<1e-7);
+            for(size_t j=0;j<plan.count;j++) {
+                GMCameraSegment seg=plan.segments[j]; if(seg.restart) counts[mode]++;
+                else assert(fabs(seg.start.x-point.x)<1e-8&&fabs(seg.start.y-point.y)<1e-8);
+                assert(seg.end.x>=zone.minX&&seg.end.x<=zone.maxX&&seg.end.y>=zone.minY&&seg.end.y<=zone.maxY);
+                sum+=seg.end.x-seg.start.x;point=seg.end;
+            }
+        }
+        assert(fabs(sum-240*180)<1e-5);
+    }
+    assert(counts[1]*2<counts[0]);
+    printf("PASS: 180s full-right hold, exact 43200pt travel; center=%u vs long=%u restarts\n",counts[0],counts[1]);
+    GMCameraPlan paced=gm_camera_plan((GMPoint){397,150},home,(GMPoint){4,2},zone,false,true);
+    assert(paced.rolloverNeeded&&paced.count==1&&!paced.segments[0].restart&&fabs(paced.remaining.x-3)<1e-7);
+    // Deterministic randomized geometry through diagonals, repeated turns, and near corners.
+    unsigned random=0x12345678; GMPoint cursor=home;
+    for(unsigned i=0;i<500000;i++) {
+        random=random*1664525u+1013904223u; double x=((double)(random&65535)/65535-.5)*28;
+        random=random*1664525u+1013904223u; double y=((double)(random&65535)/65535-.5)*28;
+        GMPoint d={x,y}, sum={0,0};
+        GMCameraPlan plan=gm_camera_plan(cursor,home,d,zone,true,false);
+        assert(plan.count<=GM_CAMERA_SEGMENTS&&!isnan(plan.remaining.x));
+        for(size_t j=0;j<plan.count;j++) {
+            GMCameraSegment g=plan.segments[j];
+            assert(g.start.x>=zone.minX-1e-8&&g.start.x<=zone.maxX+1e-8&&g.start.y>=zone.minY-1e-8&&g.start.y<=zone.maxY+1e-8);
+            assert(g.end.x>=zone.minX-1e-8&&g.end.x<=zone.maxX+1e-8&&g.end.y>=zone.minY-1e-8&&g.end.y<=zone.maxY+1e-8);
+            if(!g.restart) assert(hypot(g.start.x-cursor.x,g.start.y-cursor.y)<1e-7);
+            sum.x+=g.end.x-g.start.x;sum.y+=g.end.y-g.start.y;cursor=g.end;
+        }
+        assert(hypot(sum.x+plan.remaining.x-d.x,sum.y+plan.remaining.y-d.y)<1e-6);
+        assert(hypot(plan.remaining.x,plan.remaining.y)<1e-6);
+    }
+    puts("PASS: 500000 randomized camera frames, bounded paths, preserved angle and exact displacement; paced rollover exposes remainder with no phantom motion");
 }

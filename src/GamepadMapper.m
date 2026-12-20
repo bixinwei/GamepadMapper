@@ -3,23 +3,24 @@
 #import <QuartzCore/QuartzCore.h>
 #import <GameController/GameController.h>
 #import "GMCore.h"
+#import "GMProfile.h"
 #import "GMTouchEngine.h"
 #import "GMTouchRepair.h"
 #import <math.h>
 
-static NSArray<NSString *> *GMKeys(void) { return @[@"A",@"B",@"X",@"Y",@"LB",@"RB",@"LT",@"RT",@"↑",@"↓",@"←",@"→",@"L3",@"R3",@"Menu",@"View",@"LS",@"RS"]; }
-static NSArray<NSString *> *GMFireKeys(void) { return @[@"RT",@"RB",@"LT",@"LB",@"A",@"B",@"X",@"Y"]; }
-static NSArray<NSString *> *GMFaceKeys(void) { return @[@"A",@"B",@"X",@"Y"]; }
-static const NSUInteger GMMaxFacePoints=8;
-static NSString *GMOwnerForMarker(NSString *key) {
-    if (![key isKindOfClass:NSString.class]) return nil;
-    if ([GMKeys() containsObject:key]) return key;
-    for (NSString *face in GMFaceKeys()) for (NSUInteger n=2;n<=GMMaxFacePoints;n++)
-        if ([key isEqualToString:[NSString stringWithFormat:@"%@%lu",face,(unsigned long)n]]) return face;
-    return nil;
+static NSArray<NSString *> *GMMarkersForButton(NSString *key) {
+    static NSDictionary *groups; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableDictionary *all=[NSMutableDictionary new];
+        for (NSString *k in GMKeys()) {
+            NSMutableArray *names=[NSMutableArray arrayWithObject:k];
+            if([GMFaceKeys() containsObject:k]) for(NSUInteger i=2;i<=GMMaxFacePoints;i++) [names addObject:[NSString stringWithFormat:@"%@%lu",k,(unsigned long)i]];
+            all[k]=[names copy];
+        }
+        groups=[all copy];
+    });
+    return groups[key]?:@[];
 }
-static BOOL GMStickKey(NSString *key) { return [key isEqualToString:@"LS"] || [key isEqualToString:@"RS"]; }
-static NSString *GMDefaultMode(NSString *key) { return ([key isEqualToString:@"LT"] || [key isEqualToString:@"RT"] || GMStickKey(key))?@"hold":@"tap"; }
 static UIColor *GMAccent(void) { return [UIColor colorWithRed:0.25 green:0.86 blue:0.65 alpha:1]; }
 static NSString *GMOrientation(UIWindow *w) { return w.bounds.size.width>=w.bounds.size.height?@"landscape":@"portrait"; }
 // UIInterfaceOrientation uses the opposite landscape naming to UIDeviceOrientation.
@@ -51,53 +52,19 @@ static NSString *GMProfilePath(void) {
     [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
     return [dir stringByAppendingPathComponent:[identifier stringByAppendingPathExtension:@"json"]];
 }
-static NSDictionary *GMRecoilPreset(id raw) {
-    NSDictionary *r=[raw isKindOfClass:NSDictionary.class]?raw:@{};
-    return @{@"fireKey":[GMFireKeys() containsObject:r[@"fireKey"]?:@""]?r[@"fireKey"]:@"RT",
-             @"recoilStrength":[r[@"recoilStrength"] isKindOfClass:NSNumber.class]?@(gm_clamp([r[@"recoilStrength"] doubleValue],.01,.60)):@.12,
-             @"recoilDelay":[r[@"recoilDelay"] isKindOfClass:NSNumber.class]?@(gm_clamp([r[@"recoilDelay"] doubleValue],0,500)):@0,
-             @"recoilReverse":[r[@"recoilReverse"] isKindOfClass:NSNumber.class]?@([r[@"recoilReverse"] boolValue]):@NO};
-}
-static NSMutableDictionary *GMDefaults(void) {
-    NSArray *keys=GMKeys();
-    double xy[][2]={{.82,.68},{.91,.79},{.71,.79},{.82,.89},{.10,.13},{.90,.13},{.11,.28},{.89,.28},{.25,.50},{.25,.74},{.15,.62},{.35,.62},{.16,.86},{.70,.60},{.5,.12},{.40,.12},{.21,.75},{.73,.45}};
-    NSMutableDictionary *map=[NSMutableDictionary new];
-    for (NSUInteger i=0;i<keys.count;i++) map[keys[i]]=[@{@"x":@(xy[i][0]),@"y":@(xy[i][1]),@"on":@([keys[i] isEqualToString:@"A"]),@"mode":GMDefaultMode(keys[i])} mutableCopy];
-    return [@{@"bindings":map,@"enabled":@NO,@"deadzone":@.15,@"sensitivity":@1.0,@"radius":@.115,@"cameraRange":@.55,@"rightDeadzone":@.15,@"rightSensitivity":@1.0,@"rightRadius":@.115,@"leftPower":@1.0,@"rightPower":@1.45,@"rightVertical":@1.0,@"outer":@.97,@"smoothing":@12.0,@"recoilOn":@NO,@"recoilStrength":@.12,@"recoilDelay":@0,@"recoilReverse":@NO,@"fireKey":@"RT",@"recoilSlot":@0,@"recoilPresets":[NSMutableDictionary new],@"swipeRight":@YES,@"touchFixSide":@"off",@"bubbleX":@.95,@"bubbleY":@.08} mutableCopy];
-}
-static NSMutableDictionary *GMParseProfile(id raw) {
-    NSMutableDictionary *p=GMDefaults(); if (![raw isKindOfClass:NSDictionary.class]) return p;
-    NSDictionary *r=raw;
-    for (NSString *k in @[@"enabled",@"swipeRight"]) if ([r[k] isKindOfClass:NSNumber.class]) p[k]=@([r[k] boolValue]);
-    if ([r[@"touchFixSide"] isKindOfClass:NSString.class] && [@[@"off",@"left",@"right",@"unknown"] containsObject:r[@"touchFixSide"]]) p[@"touchFixSide"]=r[@"touchFixSide"];
-    if ([r[@"deadzone"] isKindOfClass:NSNumber.class]) p[@"deadzone"]=@(gm_clamp([r[@"deadzone"] doubleValue],.03,.5));
-    if ([r[@"sensitivity"] isKindOfClass:NSNumber.class]) p[@"sensitivity"]=@(gm_clamp([r[@"sensitivity"] doubleValue],.3,2.5));
-    if ([r[@"radius"] isKindOfClass:NSNumber.class]) p[@"radius"]=@(gm_clamp([r[@"radius"] doubleValue],.04,.25));
-    if ([r[@"cameraRange"] isKindOfClass:NSNumber.class]) p[@"cameraRange"]=@(gm_clamp([r[@"cameraRange"] doubleValue],.15,.90));
-    // Migrate legacy shared settings without changing the user's existing sensitivities.
-    p[@"rightDeadzone"]=p[@"deadzone"]; p[@"rightSensitivity"]=p[@"sensitivity"]; p[@"rightRadius"]=p[@"radius"];
-    NSDictionary *ranges=@{@"rightDeadzone":@[@.03,@.5],@"rightSensitivity":@[@.3,@2.5],@"rightRadius":@[@.04,@.25],@"leftPower":@[@.5,@3],@"rightPower":@[@.5,@3],@"rightVertical":@[@.4,@2],@"outer":@[@.8,@1],@"smoothing":@[@0,@45],@"recoilStrength":@[@.01,@.60],@"recoilDelay":@[@0,@500]};
-    for (NSString *k in ranges) if ([r[k] isKindOfClass:NSNumber.class]) p[k]=@(gm_clamp([r[k] doubleValue],[ranges[k][0] doubleValue],[ranges[k][1] doubleValue]));
-    for (NSString *k in @[@"recoilOn",@"recoilReverse"]) if ([r[k] isKindOfClass:NSNumber.class]) p[k]=@([r[k] boolValue]);
-    if ([GMFireKeys() containsObject:r[@"fireKey"]?:@""]) p[@"fireKey"]=r[@"fireKey"];
-    if ([r[@"recoilSlot"] isKindOfClass:NSNumber.class]) p[@"recoilSlot"]=@((NSUInteger)gm_clamp([r[@"recoilSlot"] doubleValue],0,2));
-    if ([r[@"recoilPresets"] isKindOfClass:NSDictionary.class])
-        for (NSString *slot in @[@"0",@"1",@"2"]) if (r[@"recoilPresets"][slot]) p[@"recoilPresets"][slot]=GMRecoilPreset(r[@"recoilPresets"][slot]);
-    for (NSString *k in @[@"bubbleX",@"bubbleY"]) if ([r[k] isKindOfClass:NSNumber.class]) p[k]=@(gm_clamp([r[k] doubleValue],0,1));
-    id b=r[@"bindings"];
-    if ([b isKindOfClass:NSDictionary.class]) for (id rawKey in b) {
-        NSString *owner=GMOwnerForMarker(rawKey); if (!owner) continue;
-        NSString *k=rawKey; id entry=b[k]; if (![entry isKindOfClass:NSDictionary.class]) continue;
-        NSMutableDictionary *dst=p[@"bindings"][k];
-        if (!dst) { dst=[@{@"x":@.5,@"y":@.6,@"on":@YES,@"mode":@"tap"} mutableCopy]; p[@"bindings"][k]=dst; }
-        for (NSString *axis in @[@"x",@"y"]) if ([entry[axis] isKindOfClass:NSNumber.class]) dst[axis]=@(gm_clamp([entry[axis] doubleValue],.02,.98));
-        if ([entry[@"on"] isKindOfClass:NSNumber.class]) dst[@"on"]=@([entry[@"on"] boolValue]);
-        if (!GMStickKey(owner) && [entry[@"mode"] isKindOfClass:NSString.class] && [@[@"tap",@"fast",@"hold"] containsObject:entry[@"mode"]]) dst[@"mode"]=entry[@"mode"];
-    }
-    return p;
-}
 
 @class GMMapper;
+@interface GMProbeView : UIView
+@property(nonatomic,weak) GMMapper *mapper;
+@property(nonatomic,strong) UILabel *label;
+@property(nonatomic,strong) UIView *dot;
+@property(nonatomic,copy) NSString *name;
+@property(nonatomic) NSUInteger starts;
+@property(nonatomic) NSUInteger moves;
+@property(nonatomic) NSUInteger ends;
+@property(nonatomic) NSUInteger cancels;
+- (void)reset;
+@end
 @interface GMMarker : UILabel
 @property(nonatomic,copy) NSString *keyName;
 @end
@@ -115,25 +82,18 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 @property(nonatomic,strong) UIButton *selectedEnable;
 @property(nonatomic,strong) UIButton *selectedMode;
 @property(nonatomic,strong) UIButton *selectedDelete;
-@property(nonatomic,strong) UILabel *deadLabel;
-@property(nonatomic,strong) UILabel *sensitivityLabel;
-@property(nonatomic,strong) UILabel *radiusLabel;
-@property(nonatomic,strong) UILabel *cameraRangeLabel;
-@property(nonatomic,strong) UISlider *deadSlider;
-@property(nonatomic,strong) UISlider *sensitivitySlider;
-@property(nonatomic,strong) UISlider *radiusSlider;
-@property(nonatomic,strong) UISlider *cameraRangeSlider;
 @property(nonatomic,strong) UIButton *pageButton;
-@property(nonatomic,strong) UIButton *recoilToggle;
-@property(nonatomic,strong) UIButton *fireKeyButton;
-@property(nonatomic,strong) UIButton *recoilDirection;
-@property(nonatomic,strong) UIButton *recoilPresetButton;
-@property(nonatomic,strong) UILabel *recoilHint;
+@property(nonatomic,strong) NSArray<UIButton *> *stickButtons;
+@property(nonatomic,strong) UILabel *stickLive;
+@property(nonatomic,strong) UILabel *stickHelp;
+@property(nonatomic,strong) UIView *rangePreview;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,UISlider *> *advancedSliders;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,UILabel *> *advancedLabels;
 @property(nonatomic) NSUInteger settingsPage;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,GMMarker *> *markers;
 @property(nonatomic,strong) UIButton *testTarget;
+@property(nonatomic,strong) GMProbeView *testLS;
+@property(nonatomic,strong) GMProbeView *testRS;
 @property(nonatomic,strong) UILabel *testResult;
 @property(nonatomic,strong) UIButton *exitTest;
 @property(nonatomic) BOOL editing;
@@ -196,9 +156,29 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 @property(nonatomic) CGPoint rightPoint;
 @property(nonatomic) GMStickFilter leftFilter;
 @property(nonatomic) GMStickFilter rightFilter;
-@property(nonatomic) GMRecoil recoilState;
 @property(nonatomic) CFTimeInterval rightLastMove;
-@property(nonatomic) NSUInteger recoilFrames;
+@property(nonatomic) unsigned long long inputFrame;
+@property(nonatomic) unsigned long long inputEpoch;
+@property(nonatomic) unsigned long long leftBeganFrame;
+@property(nonatomic) unsigned long long rightBeganFrame;
+@property(nonatomic) BOOL rightPacePending;
+@property(nonatomic) GMPoint rawLeft;
+@property(nonatomic) GMPoint rawRight;
+@property(nonatomic) GMStickSample liveLeft;
+@property(nonatomic) GMStickSample liveRight;
+@property(nonatomic) CFTimeInterval lastLive;
+@property(nonatomic) CFTimeInterval calibrationStart;
+@property(nonatomic) NSUInteger calibrationCount;
+@property(nonatomic) GMPoint calibrationLSum;
+@property(nonatomic) GMPoint calibrationRSum;
+@property(nonatomic) GMPoint calibrationLFirst;
+@property(nonatomic) GMPoint calibrationRFirst;
+@property(nonatomic) BOOL calibrationInvalid;
+@property(nonatomic) NSUInteger staleContacts;
+@property(nonatomic) NSUInteger rightBeginMisses;
+@property(nonatomic) NSUInteger rightPacedRollovers;
+@property(nonatomic) CFTimeInterval controllerCheck;
+@property(nonatomic,strong) NSTimer *saveTimer;
 @property(nonatomic) NSUInteger rightRollovers;
 @property(nonatomic) CFTimeInterval leftLastMove;
 @property(nonatomic) NSUInteger leftStarts;
@@ -241,14 +221,14 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 - (void)exportProfile;
 - (void)importProfileFile;
 - (void)importClipboard;
-- (void)slidersChanged;
 - (void)advancedChanged:(NSString *)key value:(double)value;
-- (void)toggleRecoil;
-- (void)cycleFireKey;
-- (void)flipRecoilDirection;
-- (void)cycleRecoilPreset;
-- (void)saveRecoilPreset;
-- (BOOL)fireMappingReady;
+- (void)stickAction:(NSUInteger)index right:(BOOL)right;
+- (void)requestCalibration;
+- (void)updateCalibration:(CFTimeInterval)now;
+- (void)saveSoon;
+- (void)clearInputs;
+- (BOOL)bindingOn:(NSString *)key;
+- (void)refreshLive;
 - (NSString *)statusText;
 @end
 
@@ -258,10 +238,34 @@ static UIButton *GMButton(NSString *title,id target,SEL action) {
     [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; b.backgroundColor=[UIColor colorWithWhite:.25 alpha:.95];
     b.layer.cornerRadius=9; [b addTarget:target action:action forControlEvents:UIControlEventTouchUpInside]; return b;
 }
-static NSArray<NSString *> *GMStickOptions(void) {return @[@"leftPower",@"rightDeadzone",@"rightSensitivity",@"rightPower",@"rightRadius",@"rightVertical",@"outer",@"smoothing"];}
-static NSArray<NSString *> *GMRecoilOptions(void) {return @[@"recoilStrength",@"recoilDelay"];}
+static NSArray<NSString *> *GMLeftOptions(void) { return @[@"deadzone",@"sensitivity",@"radius",@"leftPower",@"leftMin",@"outer",@"smoothing"]; }
+static NSArray<NSString *> *GMRightOptions(void) { return @[@"rightDeadzone",@"rightSensitivity",@"rightRadius",@"rightPower",@"rightVertical",@"rightOuter",@"rightSmoothing",@"cameraRange"]; }
+static NSArray<NSString *> *GMExtraRightOptions(void) { return @[@"rightDeadzone",@"rightSensitivity",@"rightRadius",@"rightPower",@"rightVertical",@"rightOuter",@"rightSmoothing",@"rightMin"]; }
+static NSDictionary *GMOptionRanges(void) { return @{
+    @"deadzone":@[@.03,@.5],@"sensitivity":@[@.3,@2.5],@"radius":@[@.04,@.25],@"leftPower":@[@.5,@3],@"leftMin":@[@0,@.5],
+    @"outer":@[@.8,@1],@"smoothing":@[@0,@45],@"rightDeadzone":@[@.03,@.5],@"rightSensitivity":@[@.3,@2.5],@"rightRadius":@[@.04,@.25],
+    @"rightPower":@[@.5,@3],@"rightVertical":@[@.4,@2],@"rightOuter":@[@.8,@1],@"rightSmoothing":@[@0,@45],@"cameraRange":@[@.15,@.90],
+    @"rightMin":@[@0,@.5]}; }
 static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont systemFontOfSize:size weight:UIFontWeightMedium]; l.textColor=UIColor.whiteColor; return l; }
-static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider new]; s.minimumValue=min; s.maximumValue=max; s.minimumTrackTintColor=GMAccent(); [s addTarget:target action:@selector(slidersChanged) forControlEvents:UIControlEventValueChanged]; return s; }
+@implementation GMProbeView
+- (instancetype)initWithFrame:(CGRect)r {
+    if(!(self=[super initWithFrame:r])) return nil;
+    self.backgroundColor=[UIColor colorWithWhite:.15 alpha:1]; self.layer.cornerRadius=12; self.layer.borderWidth=1; self.layer.borderColor=GMAccent().CGColor;
+    self.multipleTouchEnabled=YES;
+    _label=GMLabel(10); _label.numberOfLines=2; _label.textAlignment=NSTextAlignmentCenter; _label.userInteractionEnabled=NO; [self addSubview:_label];
+    _dot=[UIView new]; _dot.userInteractionEnabled=NO; _dot.backgroundColor=GMAccent(); _dot.layer.cornerRadius=6; _dot.hidden=YES; [self addSubview:_dot];
+    return self;
+}
+- (void)layoutSubviews { [super layoutSubviews]; _label.frame=CGRectMake(2,2,self.bounds.size.width-4,30); }
+- (void)updateLabel { self.label.text=[NSString stringWithFormat:@"%@  按下:%lu  移动:%lu\n结束:%lu  取消:%lu",self.name?:@"",(unsigned long)self.starts,(unsigned long)self.moves,(unsigned long)self.ends,(unsigned long)self.cancels]; }
+- (void)reset { self.starts=self.moves=self.ends=self.cancels=0; self.dot.hidden=YES; [self updateLabel]; }
+- (void)show:(NSSet<UITouch *> *)touches { CGPoint p=[touches.anyObject locationInView:self]; self.dot.frame=CGRectMake(p.x-6,p.y-6,12,12); self.dot.hidden=NO; }
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { if(self.mapper.inTestDispatch) { self.starts+=touches.count; [self show:touches]; [self updateLabel]; } }
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { if(self.mapper.inTestDispatch) { self.moves+=touches.count; [self show:touches]; [self updateLabel]; } }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { if(self.mapper.inTestDispatch) { self.ends+=touches.count; self.dot.hidden=YES; [self updateLabel]; } }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { if(self.mapper.inTestDispatch) { self.cancels+=touches.count; self.dot.hidden=YES; [self updateLabel]; } }
+@end
+
 @implementation GMOverlay
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self=[super initWithFrame:frame])) return nil;
@@ -275,29 +279,27 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     _panel=[UIView new]; _panel.backgroundColor=[UIColor colorWithRed:.07 green:.11 blue:.15 alpha:.94]; _panel.layer.cornerRadius=14; _panel.hidden=YES; [self addSubview:_panel];
     _status=GMLabel(11); _status.numberOfLines=2; [_panel addSubview:_status];
     _enableButton=GMButton(@"启用",self,@selector(onEnable)); [_panel addSubview:_enableButton];
-    _testButton=GMButton(@"A 键自检",self,@selector(onTest)); [_panel addSubview:_testButton];
+    _testButton=GMButton(@"多点自检",self,@selector(onTest)); [_panel addSubview:_testButton];
     _rightModeButton=GMButton(@"右摇杆",self,@selector(onRight)); [_panel addSubview:_rightModeButton];
     _touchRepairButton=GMButton(@"触摸修复",self,@selector(onTouchRepair)); _touchRepairButton.titleLabel.minimumScaleFactor=.60; [_panel addSubview:_touchRepairButton];
     UIButton *reset=GMButton(@"重置",self,@selector(onReset)); reset.tag=101; [_panel addSubview:reset];
     UIButton *close=GMButton(@"保存关闭",self,@selector(onClose)); close.tag=102; [_panel addSubview:close];
     UIButton *collapse=GMButton(@"收起",self,@selector(onCollapse)); collapse.tag=103; [_panel addSubview:collapse];
-    _deadLabel=GMLabel(10); _sensitivityLabel=GMLabel(10); _radiusLabel=GMLabel(10); _cameraRangeLabel=GMLabel(10);
-    _deadSlider=GMSlider(.03,.50,self); _sensitivitySlider=GMSlider(.30,2.5,self); _radiusSlider=GMSlider(.04,.25,self); _cameraRangeSlider=GMSlider(.15,.90,self);
-    for (UIView *v in @[_deadLabel,_sensitivityLabel,_radiusLabel,_cameraRangeLabel,_deadSlider,_sensitivitySlider,_radiusSlider,_cameraRangeSlider]) [_panel addSubview:v];
-    _pageButton=GMButton(@"摇杆设置",self,@selector(onSettingsPage)); [_panel addSubview:_pageButton];
+    _pageButton=GMButton(@"左摇杆",self,@selector(onSettingsPage)); [_panel addSubview:_pageButton];
     _advancedSliders=[NSMutableDictionary new]; _advancedLabels=[NSMutableDictionary new];
-    NSArray *options=[GMStickOptions() arrayByAddingObjectsFromArray:GMRecoilOptions()];
-    NSArray *ranges=@[@[@.5,@3],@[@.03,@.5],@[@.3,@2.5],@[@.5,@3],@[@.04,@.25],@[@.4,@2],@[@.8,@1],@[@0,@45],@[@.01,@.60],@[@0,@500]];
-    for (NSUInteger i=0;i<options.count;i++) {
-        NSString *key=options[i]; UILabel *label=GMLabel(10); [_panel addSubview:label]; _advancedLabels[key]=label;
-        UISlider *slider=[UISlider new]; slider.minimumValue=[ranges[i][0] floatValue];slider.maximumValue=[ranges[i][1] floatValue];slider.minimumTrackTintColor=GMAccent();
-        [slider addTarget:self action:@selector(onAdvancedSlider:) forControlEvents:UIControlEventValueChanged]; [_panel addSubview:slider]; _advancedSliders[key]=slider;
+    NSDictionary *ranges=GMOptionRanges();
+    for (NSString *key in ranges) {
+        UILabel *label=GMLabel(10); label.adjustsFontSizeToFitWidth=YES; label.minimumScaleFactor=.72; [_panel addSubview:label]; _advancedLabels[key]=label;
+        UISlider *slider=[UISlider new]; slider.minimumValue=[ranges[key][0] floatValue]; slider.maximumValue=[ranges[key][1] floatValue];
+        slider.minimumTrackTintColor=GMAccent(); [slider addTarget:self action:@selector(onAdvancedSlider:) forControlEvents:UIControlEventValueChanged];
+        [_panel addSubview:slider]; _advancedSliders[key]=slider;
     }
-    _recoilToggle=GMButton(@"压枪:关",self,@selector(onRecoilToggle)); [_panel addSubview:_recoilToggle];
-    _fireKeyButton=GMButton(@"射击:RT",self,@selector(onFireKey)); [_panel addSubview:_fireKeyButton];
-    _recoilDirection=GMButton(@"补偿:向下",self,@selector(onRecoilDirection)); [_panel addSubview:_recoilDirection];
-    _recoilPresetButton=GMButton(@"枪械1",self,@selector(onRecoilPreset)); [_panel addSubview:_recoilPresetButton];
-    _recoilHint=GMLabel(11); _recoilHint.numberOfLines=2; [_panel addSubview:_recoilHint];
+    NSMutableArray *actions=[NSMutableArray new];
+    for (NSUInteger i=0;i<8;i++) { UIButton *b=GMButton(@"",self,@selector(onStickAction:)); b.tag=301+i; [_panel addSubview:b]; [actions addObject:b]; }
+    _stickButtons=actions; _stickLive=GMLabel(10); _stickLive.adjustsFontSizeToFitWidth=YES; _stickLive.minimumScaleFactor=.7; [_panel addSubview:_stickLive];
+    _stickHelp=GMLabel(10); _stickHelp.adjustsFontSizeToFitWidth=YES; _stickHelp.minimumScaleFactor=.7; [_panel addSubview:_stickHelp];
+    _rangePreview=[UIView new]; _rangePreview.userInteractionEnabled=NO; _rangePreview.layer.borderWidth=1.5; _rangePreview.layer.borderColor=GMAccent().CGColor;
+    _rangePreview.backgroundColor=[GMAccent() colorWithAlphaComponent:.05]; _rangePreview.hidden=YES; [self insertSubview:_rangePreview belowSubview:_panel];
     for (NSUInteger i=0;i<GMFaceKeys().count;i++) {
         UIButton *button=GMButton([@"+" stringByAppendingString:GMFaceKeys()[i]],self,@selector(onAddFace:)); button.tag=(NSInteger)(201+i); [_panel addSubview:button];
     }
@@ -308,6 +310,8 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     UIButton *export=GMButton(@"导出方案",self,@selector(onExport)); export.tag=211; [_panel addSubview:export];
     UIButton *import=GMButton(@"文件导入",self,@selector(onImport)); import.tag=212; [_panel addSubview:import];
     UIButton *paste=GMButton(@"粘贴导入",self,@selector(onPaste)); paste.tag=213; [_panel addSubview:paste];
+    _testLS=[GMProbeView new]; _testLS.name=@"LS"; _testLS.hidden=YES; [self addSubview:_testLS];
+    _testRS=[GMProbeView new]; _testRS.name=@"RS"; _testRS.hidden=YES; [self addSubview:_testRS];
     _testTarget=GMButton(@"按手柄 A 点击这里",self,@selector(onHit)); _testTarget.hidden=YES; _testTarget.backgroundColor=[UIColor colorWithRed:.04 green:.42 blue:.32 alpha:1]; [self addSubview:_testTarget];
     _testResult=GMLabel(15); _testResult.numberOfLines=0; _testResult.textAlignment=NSTextAlignmentCenter; _testResult.hidden=YES; [self addSubview:_testResult];
     _exitTest=GMButton(@"结束自检",self,@selector(onExitTest)); _exitTest.hidden=YES; [self addSubview:_exitTest];
@@ -342,10 +346,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
         [self.mapper advancedChanged:key value:sender.value]; break;
     }
 }
-- (void)onRecoilToggle { [self.mapper toggleRecoil]; }
-- (void)onFireKey { [self.mapper cycleFireKey]; }
-- (void)onRecoilDirection { [self.mapper flipRecoilDirection]; }
-- (void)onRecoilPreset { [self.mapper cycleRecoilPreset]; }
+- (void)onStickAction:(UIButton *)sender { [self.mapper stickAction:sender.tag-301 right:self.settingsPage==2]; }
 - (void)onBubble { if (self.editing) { self.panelCollapsed=NO; [self refresh]; } else [self.mapper toggleEditor]; }
 - (void)onClose { [self.mapper toggleEditor]; }
 - (void)onCollapse { self.panelCollapsed=YES; [self refresh]; }
@@ -356,7 +357,6 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 - (void)onReset { [self.mapper resetProfile]; }
 - (void)onExitTest { [self.mapper stopTest]; }
 - (void)onHit { [self.mapper recordHit]; }
-- (void)slidersChanged { [self.mapper slidersChanged]; }
 - (void)onPan:(UIPanGestureRecognizer *)pan { GMMarker *m=(GMMarker *)pan.view; if (pan.state==UIGestureRecognizerStateBegan || pan.state==UIGestureRecognizerStateChanged || pan.state==UIGestureRecognizerStateEnded) { [self.mapper marker:m.keyName moved:[pan locationInView:self]]; if (pan.state==UIGestureRecognizerStateEnded) [self.mapper save]; } }
 - (void)onMarkerTap:(UITapGestureRecognizer *)tap { [self.mapper selectMarker:((GMMarker *)tap.view).keyName]; }
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event { if (self.hidden || self.alpha<.01 || !self.userInteractionEnabled) return nil; UIView *hit=[super hitTest:p withEvent:event]; return (!self.editing && !self.testing && hit==self)?nil:hit; }
@@ -365,43 +365,53 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     CGFloat bx=gm_clamp(w*[self.mapper.profile[@"bubbleX"] doubleValue],safe.left+23,MAX(safe.left+23,w-safe.right-23));
     CGFloat by=gm_clamp(h*[self.mapper.profile[@"bubbleY"] doubleValue],safe.top+18,MAX(safe.top+18,h-safe.bottom-18));
     _bubble.frame=CGRectMake(bx-21,by-16,42,32);
-    CGFloat panelW=MIN(w-safe.left-safe.right-12,470); panelW=MAX(270,panelW);
-    _panel.frame=CGRectMake(MAX(safe.left+4,(w-panelW)/2),safe.top+4,panelW,204);
+    CGFloat panelW=MAX(220,MIN(w-safe.left-safe.right-12,470));
+    _panel.frame=CGRectMake(MAX(safe.left+4,(w-panelW)/2),safe.top+4,panelW,self.settingsPage==0?167:240);
     _status.frame=CGRectMake(8,3,panelW-140,30);
     _pageButton.frame=CGRectMake(panelW-132,4,78,26);
     [_panel viewWithTag:103].frame=CGRectMake(panelW-50,4,44,26);
     NSArray *buttons=@[_enableButton,_testButton,_rightModeButton,_touchRepairButton,[_panel viewWithTag:101],[_panel viewWithTag:102]];
     CGFloat bw=(panelW-32)/6;
     for (NSUInteger i=0;i<buttons.count;i++) ((UIView *)buttons[i]).frame=CGRectMake(6+i*(bw+4),34,bw,30);
-    NSArray *labels=@[_deadLabel,_sensitivityLabel,_radiusLabel,_cameraRangeLabel],*sliders=@[_deadSlider,_sensitivitySlider,_radiusSlider,_cameraRangeSlider];
     CGFloat cw=(panelW-28)/4;
-    for (NSUInteger i=0;i<4;i++) { ((UIView *)labels[i]).frame=CGRectMake(8+i*(cw+4),71,cw,14); ((UIView *)sliders[i]).frame=CGRectMake(8+i*(cw+4),88,cw,30); }
     CGFloat aw=(panelW-24)/4;
-    for (NSUInteger i=0;i<4;i++) [_panel viewWithTag:201+i].frame=CGRectMake(6+i*(aw+4),119,aw,25);
-    _selectionLabel.frame=CGRectMake(6,146,panelW*.32,25);
+    for (NSUInteger i=0;i<4;i++) [_panel viewWithTag:201+i].frame=CGRectMake(6+i*(aw+4),72,aw,25);
+    _selectionLabel.frame=CGRectMake(6,101,panelW*.32,25);
     CGFloat sw=(panelW*.68-21)/3;
     NSArray *selection=@[_selectedEnable,_selectedMode,_selectedDelete];
-    for (NSUInteger i=0;i<3;i++) ((UIView *)selection[i]).frame=CGRectMake(panelW*.32+6+i*(sw+4),146,sw,25);
+    for (NSUInteger i=0;i<3;i++) ((UIView *)selection[i]).frame=CGRectMake(panelW*.32+6+i*(sw+4),101,sw,25);
     CGFloat fw=(panelW-20)/3;
-    for (NSUInteger i=0;i<3;i++) [_panel viewWithTag:211+i].frame=CGRectMake(6+i*(fw+4),174,fw,25);
-    for (NSUInteger i=0;i<GMStickOptions().count;i++) {
-        NSString *key=GMStickOptions()[i]; CGFloat xx=8+(i%4)*(cw+4), yy=72+(i/4)*58;
+    for (NSUInteger i=0;i<3;i++) [_panel viewWithTag:211+i].frame=CGRectMake(6+i*(fw+4),132,fw,25);
+    NSArray *options=self.settingsPage==1?GMLeftOptions():([self.mapper.profile[@"swipeRight"] boolValue]?GMRightOptions():GMExtraRightOptions());
+    for (NSUInteger i=0;i<options.count;i++) {
+        NSString *key=options[i]; CGFloat xx=8+(i%4)*(cw+4), yy=70+(i/4)*48;
         self.advancedLabels[key].frame=CGRectMake(xx,yy,cw,15);
-        self.advancedSliders[key].frame=CGRectMake(xx,yy+16,cw,29);
+        self.advancedSliders[key].frame=CGRectMake(xx,yy+15,cw,29);
     }
-    CGFloat rw=(panelW-24)/4;
-    NSArray *rButtons=@[_recoilToggle,_fireKeyButton,_recoilDirection,_recoilPresetButton];
-    for (NSUInteger i=0;i<rButtons.count;i++) ((UIView *)rButtons[i]).frame=CGRectMake(6+i*(rw+4),70,rw,30);
-    CGFloat half=(panelW-24)/2;
-    for (NSUInteger i=0;i<GMRecoilOptions().count;i++) {
-        NSString *key=GMRecoilOptions()[i]; CGFloat xx=8+i*(half+8);
-        self.advancedLabels[key].frame=CGRectMake(xx,108,half,15);
-        self.advancedSliders[key].frame=CGRectMake(xx,125,half,30);
+    CGFloat actionW=(panelW-30)/4;
+    for (NSUInteger i=0;i<self.stickButtons.count;i++) self.stickButtons[i].frame=CGRectMake(6+(i%4)*(actionW+6),164+(i/4)*25,actionW,23);
+    _stickLive.frame=CGRectMake(8,215,panelW-16,12);
+    _stickHelp.frame=CGRectMake(8,227,panelW-16,12);
+    NSString *stick=self.settingsPage==1?@"LS":@"RS"; CGPoint cp=[self.mapper markerPointFor:stick];
+    CGRect gb=self.mapper.window.bounds; CGFloat shortSide=MIN(gb.size.width,gb.size.height);
+    if (self.settingsPage==2 && [self.mapper.profile[@"swipeRight"] boolValue]) {
+        CGPoint gp=[self.mapper pointFor:stick]; double range=shortSide*[self.mapper.profile[@"cameraRange"] doubleValue];
+        GMRect lim=gm_camera_bounds((GMPoint){gp.x,gp.y},(GMRect){CGRectGetMinX(gb)+2,CGRectGetMinY(gb)+2,CGRectGetMaxX(gb)-2,CGRectGetMaxY(gb)-2},range);
+        CGRect r=CGRectMake(lim.minX,lim.minY,lim.maxX-lim.minX,lim.maxY-lim.minY);
+        CGRect wr=[self.mapper.window convertRect:r toWindow:self.mapper.overlayWindow];
+        _rangePreview.frame=[self.mapper.overlayWindow convertRect:wr toView:self]; _rangePreview.layer.cornerRadius=8;
+    } else {
+        CGFloat rad=shortSide*[self.mapper.profile[self.settingsPage==1?@"radius":@"rightRadius"] doubleValue];
+        _rangePreview.frame=CGRectMake(cp.x-rad,cp.y-rad,rad*2,rad*2); _rangePreview.layer.cornerRadius=rad;
     }
-    _recoilHint.frame=CGRectMake(8,162,panelW-16,36);
     for (NSString *k in _markers) { GMMarker *m=_markers[k]; CGFloat size=([k isEqual:@"LS"]||[k isEqual:@"RS"])?54:42; m.bounds=CGRectMake(0,0,size,size); m.center=[self.mapper markerPointFor:k]; m.layer.cornerRadius=size/2; }
-    _testResult.frame=CGRectMake(safe.left+12,safe.top+16,w-safe.left-safe.right-24,100);
-    CGFloat targetW=MIN(w-32,220); _testTarget.frame=CGRectMake((w-targetW)/2,(h-70)/2,targetW,70);
+    _testResult.frame=CGRectMake(safe.left+12,safe.top+4,w-safe.left-safe.right-24,64);
+    CGFloat freeW=w-safe.left-safe.right;
+    CGFloat targetW=MIN(freeW*.29,180), padW=MIN(freeW*.31,210), padH=MIN(MAX(h-safe.top-safe.bottom-125,70),160);
+    CGFloat midY=(safe.top+h-safe.bottom)/2;
+    _testTarget.frame=CGRectMake((w-targetW)/2,midY-27,targetW,54);
+    _testLS.frame=CGRectMake(safe.left+5,midY-padH/2,padW,padH);
+    _testRS.frame=CGRectMake(w-safe.right-padW-5,midY-padH/2,padW,padH);
     _exitTest.frame=CGRectMake((w-120)/2,MAX(safe.top+126,h-safe.bottom-60),120,40);
 }
 - (void)refresh {
@@ -410,7 +420,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     self.panel.hidden=!self.editing||self.panelCollapsed; self.bubble.hidden=self.testing||(self.editing&&!self.panelCollapsed);
     [self.bubble setTitle:self.editing?@"面板":@"GM" forState:UIControlStateNormal];
     if (!self.bubble.hidden) [self bringSubviewToFront:self.bubble];
-    self.testTarget.hidden=!self.testing; self.testResult.hidden=!self.testing; self.exitTest.hidden=!self.testing;
+    self.testTarget.hidden=!self.testing; self.testLS.hidden=!self.testing; self.testRS.hidden=!self.testing; self.testResult.hidden=!self.testing; self.exitTest.hidden=!self.testing;
     [self.enableButton setTitle:self.mapper.enabled?@"已启用":@"启用" forState:UIControlStateNormal];
     self.enableButton.backgroundColor=self.mapper.enabled?[UIColor colorWithRed:.05 green:.40 blue:.29 alpha:1]:[UIColor colorWithWhite:.25 alpha:1];
     [self.rightModeButton setTitle:[self.mapper.profile[@"swipeRight"] boolValue]?@"RS:滑动":@"RS:摇杆" forState:UIControlStateNormal];
@@ -427,37 +437,39 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     _selectedEnable.enabled=binding!=nil; [_selectedEnable setTitle:[binding[@"on"] boolValue]?@"停用":@"启用" forState:UIControlStateNormal];
     _selectedMode.enabled=binding!=nil && !GMStickKey(selected); [_selectedMode setTitle:[binding[@"mode"] isEqual:@"hold"]?@"按住":([binding[@"mode"] isEqual:@"fast"]?@"极速点按":@"点按") forState:UIControlStateNormal];
     _selectedDelete.enabled=binding!=nil && ![GMKeys() containsObject:selected];
-    self.deadLabel.text=[NSString stringWithFormat:@"LS死区 %.0f%%",[self.mapper.profile[@"deadzone"] doubleValue]*100]; self.deadSlider.value=[self.mapper.profile[@"deadzone"] floatValue];
-    self.sensitivityLabel.text=[NSString stringWithFormat:@"LS灵敏度 %.1f",[self.mapper.profile[@"sensitivity"] doubleValue]]; self.sensitivitySlider.value=[self.mapper.profile[@"sensitivity"] floatValue];
-    self.radiusLabel.text=[NSString stringWithFormat:@"LS半径 %.0f%%",[self.mapper.profile[@"radius"] doubleValue]*100]; self.radiusSlider.value=[self.mapper.profile[@"radius"] floatValue];
-    self.cameraRangeLabel.text=[NSString stringWithFormat:@"滑程 %.0f%%",[self.mapper.profile[@"cameraRange"] doubleValue]*100];
-    self.cameraRangeSlider.value=[self.mapper.profile[@"cameraRange"] floatValue];
-    self.cameraRangeSlider.enabled=[self.mapper.profile[@"swipeRight"] boolValue];
-    // Same footprint as the existing editor: three compact pages.
-    BOOL base=self.settingsPage==0, stick=self.settingsPage==1, recoil=self.settingsPage==2;
-    [self.pageButton setTitle:base?@"摇杆设置":(stick?@"压枪设置":@"按键设置") forState:UIControlStateNormal];
-    for (UIView *v in @[_deadLabel,_sensitivityLabel,_radiusLabel,_cameraRangeLabel,_deadSlider,_sensitivitySlider,_radiusSlider,_cameraRangeSlider,_selectionLabel,_selectedEnable,_selectedMode,_selectedDelete]) v.hidden=!base;
+    BOOL base=self.settingsPage==0, left=self.settingsPage==1;
+    [self.pageButton setTitle:base?@"左摇杆":(left?@"右摇杆":@"按键设置") forState:UIControlStateNormal];
+    for (UIView *v in @[_selectionLabel,_selectedEnable,_selectedMode,_selectedDelete]) v.hidden=!base;
     for (NSUInteger i=0;i<4;i++) [_panel viewWithTag:201+i].hidden=!base;
     for (NSUInteger i=0;i<3;i++) [_panel viewWithTag:211+i].hidden=!base;
-    NSDictionary *names=@{@"leftPower":@"LS曲线",@"rightDeadzone":@"RS死区",@"rightSensitivity":@"RS灵敏度",@"rightPower":@"RS曲线",@"rightRadius":@"RS半径",@"rightVertical":@"RS垂直",@"outer":@"外圈阈值",@"smoothing":@"平滑",@"recoilStrength":@"压枪力度",@"recoilDelay":@"启动延迟"};
+    BOOL swipe=[self.mapper.profile[@"swipeRight"] boolValue];
+    NSArray *options=left?GMLeftOptions():(swipe?GMRightOptions():GMExtraRightOptions());
+    NSDictionary *names=@{@"deadzone":@"死区",@"sensitivity":@"灵敏度",@"radius":@"半径",@"leftPower":@"曲线",@"leftMin":@"起步幅度",@"outer":@"外圈",@"smoothing":@"平滑",
+        @"rightDeadzone":@"死区",@"rightSensitivity":@"灵敏度",@"rightRadius":swipe?@"滑速":@"半径",@"rightPower":@"曲线",@"rightVertical":@"垂直",@"rightOuter":@"外圈",@"rightSmoothing":@"平滑",@"cameraRange":@"滑区",@"rightMin":@"起步幅度"};
     for (NSString *key in self.advancedSliders) {
-        BOOL show=([GMStickOptions() containsObject:key] && stick)||([GMRecoilOptions() containsObject:key] && recoil);
-        double value=[self.mapper.profile[key] doubleValue]; self.advancedSliders[key].hidden=!show; self.advancedSliders[key].value=value;
+        BOOL show=!base && [options containsObject:key]; double value=[self.mapper.profile[key] doubleValue];
+        self.advancedSliders[key].hidden=!show; self.advancedSliders[key].value=value;
         UILabel *label=self.advancedLabels[key]; label.hidden=!show;
-        BOOL percent=[@[@"rightDeadzone",@"rightRadius",@"outer",@"recoilStrength"] containsObject:key];
-        BOOL ms=[@[@"smoothing",@"recoilDelay"] containsObject:key];
+        BOOL percent=[@[@"deadzone",@"radius",@"leftMin",@"outer",@"rightDeadzone",@"rightRadius",@"rightOuter",@"cameraRange",@"rightMin"] containsObject:key];
+        BOOL ms=[@[@"smoothing",@"rightSmoothing"] containsObject:key];
         label.text=[NSString stringWithFormat:@"%@ %@",names[key],percent?[NSString stringWithFormat:@"%.0f%%",value*100]:(ms?[NSString stringWithFormat:@"%.0fms",value]:[NSString stringWithFormat:@"%.2f",value])];
     }
-    for (UIView *v in @[_recoilToggle,_fireKeyButton,_recoilDirection,_recoilPresetButton,_recoilHint]) v.hidden=!recoil;
-    BOOL recoilOn=[self.mapper.profile[@"recoilOn"] boolValue];
-    [_recoilToggle setTitle:recoilOn?@"压枪:开":@"压枪:关" forState:UIControlStateNormal];
-    _recoilToggle.backgroundColor=recoilOn?[UIColor colorWithRed:.05 green:.40 blue:.29 alpha:1]:[UIColor colorWithWhite:.25 alpha:1];
-    [_fireKeyButton setTitle:[NSString stringWithFormat:@"射击:%@",self.mapper.profile[@"fireKey"]?:@"RT"] forState:UIControlStateNormal];
-    [_recoilDirection setTitle:[self.mapper.profile[@"recoilReverse"] boolValue]?@"补偿:向上":@"补偿:向下" forState:UIControlStateNormal];
-    [_recoilPresetButton setTitle:[NSString stringWithFormat:@"枪械%lu",(unsigned long)[self.mapper.profile[@"recoilSlot"] unsignedIntegerValue]+1] forState:UIControlStateNormal];
-    _recoilHint.text=[self.mapper fireMappingReady]?@"仅单机 · 射击时与右摇杆合并，松开立即停止。":@"先启用 RS 滑动，并将射击键映射为按住模式。";
+    NSDictionary *p=self.mapper.profile;
+    NSString *prefix=left?@"left":@"right";
+    BOOL ix=[p[[prefix stringByAppendingString:@"InvertX"]] boolValue],iy=[p[[prefix stringByAppendingString:@"InvertY"]] boolValue];
+    BOOL warm=[p[[prefix stringByAppendingString:@"Warm"]] boolValue];
+    NSArray *titles=@[ix?@"水平:反向":@"水平:正常",iy?@"垂直:反向":@"垂直:正常",warm?@"起步:兼容":@"起步:即时",
+        left||!swipe?@"恢复推荐":([p[@"rightLong"] boolValue]?@"滑动:长程":@"滑动:中心"),
+        left||!swipe?@"归中校准":([p[@"rightPaced"] boolValue]?@"续滑:分帧":@"续滑:即时"),
+        left||!swipe?@"清除校准":@"归中校准",@"恢复推荐",@"清除校准"];
+    for(NSUInteger i=0;i<self.stickButtons.count;i++) {
+        UIButton *b=self.stickButtons[i]; b.hidden=base||((left||!swipe)&&i>=6); [b setTitle:titles[i] forState:UIControlStateNormal];
+    }
+    _rangePreview.hidden=!self.editing||base; _stickLive.hidden=base; _stickHelp.hidden=base;
+    _stickHelp.text=left?@"兼容起步先按中心再移动；绿色圈为摇杆范围":(swipe?@"绿色区域请避开按钮；长程需确认区域内均可滑动":@"用于游戏自带右侧虚拟摇杆；绿色圈为范围");
+    [self.mapper refreshLive];
     for (NSString *k in self.markers) { UILabel *m=self.markers[k]; BOOL on=[self.mapper.profile[@"bindings"][k][@"on"] boolValue]; m.hidden=!self.editing; m.backgroundColor=on?[UIColor colorWithRed:.04 green:.42 blue:.30 alpha:.85]:[UIColor colorWithWhite:.16 alpha:.72]; m.layer.borderColor=([k isEqualToString:self.mapper.selectedKey]?UIColor.yellowColor:(on?GMAccent():[UIColor colorWithWhite:.7 alpha:.6])).CGColor; m.layer.borderWidth=[k isEqualToString:self.mapper.selectedKey]?3:2; }
-    self.testResult.text=[NSString stringWithFormat:@"A 键触摸自检\n已接收目标点击：%lu · 发送事件帧：%lu\n%@",(unsigned long)self.mapper.testHits,(unsigned long)(self.mapper.touch.sentFrames-self.mapper.testFrames),[self.mapper statusText]];
+    self.testResult.text=[NSString stringWithFormat:@"多点触摸自检 · 同时操作 LS / RS / A\nA 实际点击：%lu · 事件帧：%lu\n%@",(unsigned long)self.mapper.testHits,(unsigned long)(self.mapper.touch.sentFrames-self.mapper.testFrames),[self.mapper statusText]];
     if (!CGRectEqualToRect(self.bounds,CGRectZero)) [self setNeedsLayout];
 }
 @end
@@ -472,6 +484,8 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(onInactive:) name:UIApplicationWillResignActiveNotification object:nil];
     [nc addObserver:self selector:@selector(onActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(onControllerChange:) name:GCControllerDidConnectNotification object:nil];
+    [nc addObserver:self selector:@selector(onControllerChange:) name:GCControllerDidDisconnectNotification object:nil];
     self.active=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
     self.clock=[CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)]; NSInteger hz=MAX(60,UIScreen.mainScreen.maximumFramesPerSecond);
     if (@available(iOS 15.0,*)) self.clock.preferredFrameRateRange=CAFrameRateRangeMake(60,hz,hz);
@@ -482,9 +496,17 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
     if (self.active) [self ensureTop];
-    NSLog(@"[GamepadMapper 1.0] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"[GamepadMapper 1.1] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
-- (void)onInactive:(NSNotification *)n { self.active=NO; self.clock.paused=YES; [self clearInputs]; [self disableTouchRepair]; self.overlayWindow.hidden=YES; }
+- (void)onControllerChange:(NSNotification *)n {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.controllerCheck=0;
+        if([n.name isEqual:GCControllerDidDisconnectNotification] && n.object==self.controller) {
+            [self clearInputs]; self.controller=nil; [self.overlay refresh];
+        }
+    });
+}
+- (void)onInactive:(NSNotification *)n { self.active=NO; self.calibrationStart=0; [self save]; self.clock.paused=YES; [self clearInputs]; [self disableTouchRepair]; self.overlayWindow.hidden=YES; }
 - (void)onActive:(NSNotification *)n { self.active=YES; self.lastTick=0; self.clock.paused=NO; self.waitNeutral=YES; [self ensureTop]; }
 - (void)onTopTimer:(NSTimer *)timer {
     // Recover if a guest app missed the foreground notification, but never raise while backgrounded.
@@ -495,7 +517,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     }
     if (foreground && self.active) [self ensureTop];
 }
-- (void)clearInputs { [self.touch cancelAll]; [self.down removeAllObjects]; [self.tapDeadlines removeAllObjects]; self.waitNeutral=YES; self.rightPoint=CGPointZero; self.leftLastMove=0; self.rightLastMove=0; self.leftFilter=(GMStickFilter){0}; self.rightFilter=(GMStickFilter){0}; self.recoilState=(GMRecoil){0}; self.testPressed=NO; }
+- (void)clearInputs { self.inputEpoch++; self.calibrationStart=0; [self.touch cancelAll]; [self.down removeAllObjects]; [self.tapDeadlines removeAllObjects]; self.waitNeutral=YES; self.rightPoint=CGPointZero; self.leftLastMove=0; self.rightLastMove=0; self.leftFilter=(GMStickFilter){0}; self.rightFilter=(GMStickFilter){0}; self.rightPacePending=NO; self.leftBeganFrame=0; self.rightBeganFrame=0; self.testPressed=NO; }
 - (BOOL)isGameWindow:(UIWindow *)w {
     if (!w || w==self.overlayWindow || [w isKindOfClass:GMOverlayWindow.class] || w.hidden || w.alpha<.01 || CGRectIsEmpty(w.bounds)) return NO;
     // Don't attach to system text/keyboard windows, which may become key temporarily.
@@ -545,7 +567,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     ow.backgroundColor=UIColor.clearColor; ow.opaque=NO; ow.userInteractionEnabled=YES;
     ow.windowLevel=UIWindowLevelAlert+1;
     self.overlayWindow=ow;
-    self.overlay=[[GMOverlay alloc] initWithFrame:ow.bounds]; self.overlay.mapper=self;
+    self.overlay=[[GMOverlay alloc] initWithFrame:ow.bounds]; self.overlay.mapper=self; self.overlay.testLS.mapper=self; self.overlay.testRS.mapper=self;
     GMOverlayController *vc=[GMOverlayController new]; vc.view=self.overlay;
     ow.rootViewController=vc; ow.mapperView=self.overlay;
     // Do NOT call makeKeyAndVisible: that can steal the game's existing key window.
@@ -581,7 +603,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
     if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
     if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
-    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.0] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.1] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
 }
 - (void)ensureTop {
     if (!self.active || self.filePicker) return;
@@ -596,8 +618,8 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     [self syncTouchRepair]; [self repairTopFor:w];
 }
 - (void)save {
+    [self.saveTimer invalidate]; self.saveTimer=nil;
     if (!self.profilePath || !self.profile || !self.orientation) return;
-    [self saveRecoilPreset];
     self.profiles[self.orientation]=self.profile;
     NSError *e=nil; NSData *data=[NSJSONSerialization dataWithJSONObject:self.profiles options:NSJSONWritingPrettyPrinted error:&e];
     if (!data || ![data writeToFile:self.profilePath options:NSDataWritingAtomic error:&e]) { self.note=@"配置保存失败"; NSLog(@"[GamepadMapper] save: %@",e); }
@@ -653,7 +675,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 }
 - (NSData *)profileExportData {
     [self save];
-    NSDictionary *payload=@{@"schema":@4,@"format":@"GamepadMapper",@"profiles":self.profiles?:@{}};
+    NSDictionary *payload=@{@"schema":@5,@"format":@"GamepadMapper",@"profiles":self.profiles?:@{}};
     return [NSJSONSerialization dataWithJSONObject:payload options:NSJSONWritingPrettyPrinted error:nil];
 }
 - (BOOL)applyImportedData:(NSData *)data {
@@ -753,52 +775,92 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 }
 - (void)flipRightMode { self.profile[@"swipeRight"]=@(![self.profile[@"swipeRight"] boolValue]); [self clearInputs]; [self save]; [self.overlay refresh]; }
 - (void)resetProfile { [self clearInputs]; self.selectedKey=nil; self.profile=GMDefaults(); self.enabled=NO; [self.touch resetFailure]; [self syncTouchRepair]; [self save]; [self.overlay refresh]; }
-- (void)slidersChanged { if (!self.overlay.editing) return; self.profile[@"deadzone"]=@(self.overlay.deadSlider.value); self.profile[@"sensitivity"]=@(self.overlay.sensitivitySlider.value); self.profile[@"radius"]=@(self.overlay.radiusSlider.value); self.profile[@"cameraRange"]=@(self.overlay.cameraRangeSlider.value); [self save]; [self.overlay refresh]; }
+- (void)saveSoon {
+    [self.saveTimer invalidate];
+    self.saveTimer=[NSTimer scheduledTimerWithTimeInterval:.25 target:self selector:@selector(saveDelayed:) userInfo:nil repeats:NO];
+}
+- (void)saveDelayed:(NSTimer *)timer { [self save]; }
 - (void)advancedChanged:(NSString *)key value:(double)value {
     if (!self.overlay.editing || !self.overlay.advancedSliders[key]) return;
-    UISlider *slider=self.overlay.advancedSliders[key]; self.profile[key]=@(gm_clamp(value,slider.minimumValue,slider.maximumValue));
-    [self save]; [self.overlay refresh];
+    UISlider *slider=self.overlay.advancedSliders[key];
+    self.profile[key]=@(gm_clamp(value,slider.minimumValue,slider.maximumValue));
+    [self saveSoon]; [self.overlay refresh];
 }
-- (void)toggleRecoil {
-    self.profile[@"recoilOn"]=@(![self.profile[@"recoilOn"] boolValue]); self.recoilState=(GMRecoil){0};
-    [self save]; [self.overlay refresh];
+- (void)stickAction:(NSUInteger)i right:(BOOL)right {
+    if(!self.overlay.editing) return;
+    NSString *prefix=right?@"right":@"left"; BOOL swipe=[self.profile[@"swipeRight"] boolValue];
+    if(i<3) {
+        NSString *key=[prefix stringByAppendingString:@[@"InvertX",@"InvertY",@"Warm"][i]];
+        self.profile[key]=@(![self.profile[key] boolValue]);
+    } else if(right && swipe) {
+        if(i==3) self.profile[@"rightLong"]=@(![self.profile[@"rightLong"] boolValue]);
+        else if(i==4) self.profile[@"rightPaced"]=@(![self.profile[@"rightPaced"] boolValue]);
+        else if(i==5) { [self requestCalibration]; return; }
+        else if(i==6) {
+            NSDictionary *defaults=GMDefaults();
+            for(NSString *k in GMRightOptions()) if(![@[@"rightRadius",@"rightSensitivity",@"cameraRange"] containsObject:k]) self.profile[k]=defaults[k];
+            self.profile[@"rightWarm"]=@YES; self.profile[@"rightLong"]=@NO; self.profile[@"rightPaced"]=@NO; self.note=@"已恢复推荐右摇杆参数";
+        } else {
+            for(NSString *k in @[@"leftCenterX",@"leftCenterY",@"rightCenterX",@"rightCenterY"]) self.profile[k]=@0;
+            self.profile[@"calibrationDevice"]=@""; self.calibrationStart=0; self.note=@"已清除摇杆校准";
+        }
+    } else {
+        if(i==3) {
+            NSDictionary *defaults=GMDefaults(); NSArray *keys=right?GMExtraRightOptions():GMLeftOptions();
+            // Preserve physical radius and the user's intended speed.
+            for(NSString *k in keys) if(![@[@"radius",@"sensitivity",@"rightRadius",@"rightSensitivity"] containsObject:k]) self.profile[k]=defaults[k];
+            self.profile[[prefix stringByAppendingString:@"Warm"]]=@YES;
+            self.note=@"已恢复推荐摇杆参数";
+        } else if(i==4) { [self requestCalibration]; return; }
+        else {
+            for(NSString *k in @[@"leftCenterX",@"leftCenterY",@"rightCenterX",@"rightCenterY"]) self.profile[k]=@0;
+            self.profile[@"calibrationDevice"]=@""; self.calibrationStart=0; self.note=@"已清除摇杆校准";
+        }
+    }
+    [self clearInputs]; [self save]; [self.overlay refresh];
 }
-- (void)cycleFireKey {
-    NSUInteger i=[GMFireKeys() indexOfObject:self.profile[@"fireKey"]?:@"RT"];
-    self.profile[@"fireKey"]=GMFireKeys()[i==NSNotFound?0:(i+1)%GMFireKeys().count];
-    self.recoilState=(GMRecoil){0}; [self save]; [self.overlay refresh];
+- (void)requestCalibration {
+    if(!self.controller) { self.note=@"请先连接手柄"; [self.overlay refresh]; return; }
+    self.calibrationStart=CACurrentMediaTime(); self.calibrationCount=0; self.calibrationLSum=(GMPoint){0,0}; self.calibrationRSum=(GMPoint){0,0}; self.calibrationInvalid=NO;
+    self.note=@"请松开两个摇杆，保持静止"; [self.overlay refresh];
 }
-- (void)saveRecoilPreset {
-    NSMutableDictionary *presets=self.profile[@"recoilPresets"];
-    if (![presets isKindOfClass:NSMutableDictionary.class]) { presets=[NSMutableDictionary new]; self.profile[@"recoilPresets"]=presets; }
-    NSString *slot=[NSString stringWithFormat:@"%lu",(unsigned long)[self.profile[@"recoilSlot"] unsignedIntegerValue]];
-    presets[slot]=GMRecoilPreset(self.profile);
+- (void)updateCalibration:(CFTimeInterval)now {
+    if(self.calibrationStart<=0) return;
+    if(!self.overlay.editing || !self.controller) { self.calibrationStart=0; return; }
+    if(now<self.calibrationStart+.15) return;
+    GMPoint l=self.rawLeft,r=self.rawRight;
+    if(self.calibrationCount==0) { self.calibrationLFirst=l; self.calibrationRFirst=r; }
+    if(!isfinite(l.x)||!isfinite(l.y)||!isfinite(r.x)||!isfinite(r.y)||
+       hypot(l.x,l.y)>.25||hypot(r.x,r.y)>.25||
+       hypot(l.x-self.calibrationLFirst.x,l.y-self.calibrationLFirst.y)>.05||
+       hypot(r.x-self.calibrationRFirst.x,r.y-self.calibrationRFirst.y)>.05) self.calibrationInvalid=YES;
+    self.calibrationLSum=(GMPoint){self.calibrationLSum.x+l.x,self.calibrationLSum.y+l.y};
+    self.calibrationRSum=(GMPoint){self.calibrationRSum.x+r.x,self.calibrationRSum.y+r.y}; self.calibrationCount++;
+    if(now<self.calibrationStart+.75) return;
+    self.calibrationStart=0;
+    if(self.calibrationInvalid||self.calibrationCount<6) self.note=@"校准未通过：松开两个摇杆后重试";
+    else {
+        double n=self.calibrationCount;
+        self.profile[@"leftCenterX"]=@(self.calibrationLSum.x/n); self.profile[@"leftCenterY"]=@(self.calibrationLSum.y/n);
+        self.profile[@"rightCenterX"]=@(self.calibrationRSum.x/n); self.profile[@"rightCenterY"]=@(self.calibrationRSum.y/n);
+        self.profile[@"calibrationDevice"]=self.controller.vendorName?:@"未知手柄"; self.note=@"归中校准成功";
+        [self clearInputs]; [self save];
+    }
+    [self.overlay refresh];
 }
-- (void)cycleRecoilPreset {
-    [self saveRecoilPreset];
-    NSUInteger next=([self.profile[@"recoilSlot"] unsignedIntegerValue]+1)%3;
-    self.profile[@"recoilSlot"]=@(next);
-    NSString *slot=[NSString stringWithFormat:@"%lu",(unsigned long)next];
-    [self.profile addEntriesFromDictionary:GMRecoilPreset(self.profile[@"recoilPresets"][slot])];
-    self.recoilState=(GMRecoil){0}; [self save]; [self.overlay refresh];
+- (void)refreshLive {
+    if(!self.overlay || self.overlay.settingsPage==0) return;
+    BOOL right=self.overlay.settingsPage==2; GMPoint raw=right?self.rawRight:self.rawLeft;
+    GMStickSample result=right?self.liveRight:self.liveLeft;
+    self.overlay.stickLive.text=[NSString stringWithFormat:@"输入 %+.2f %+.2f  ·  输出 %+.2f %+.2f  ·  %@",raw.x,raw.y,result.vector.x,result.vector.y,result.active?@"有效":@"归中"];
 }
-- (void)flipRecoilDirection {
-    self.profile[@"recoilReverse"]=@(![self.profile[@"recoilReverse"] boolValue]);
-    [self save]; [self.overlay refresh];
-}
-- (BOOL)fireMappingReady {
-    if (![self bindingOn:@"RS"] || ![self.profile[@"swipeRight"] boolValue]) return NO;
-    NSString *fire=self.profile[@"fireKey"]?:@"RT"; NSDictionary *bindings=self.profile[@"bindings"];
-    for (NSString *marker in bindings) if ([GMOwnerForMarker(marker) isEqual:fire] && [self bindingOn:marker] && [bindings[marker][@"mode"] isEqual:@"hold"]) return YES;
-    return NO;
-}
-- (void)startTest { [self clearInputs]; [self.touch resetFailure]; self.testHits=0; self.testFrames=self.touch.sentFrames; self.overlay.editing=NO; self.overlay.testing=YES; [self syncTouchRepair]; [self.overlay refresh]; [self.overlay layoutIfNeeded]; }
+- (void)startTest { [self clearInputs]; [self.touch resetFailure]; self.testHits=0; self.testFrames=self.touch.sentFrames; [self.overlay.testLS reset]; [self.overlay.testRS reset]; self.overlay.editing=NO; self.overlay.testing=YES; [self syncTouchRepair]; [self.overlay refresh]; [self.overlay layoutIfNeeded]; }
 - (void)stopTest { [self clearInputs]; [self writeDiagnostic]; self.overlay.testing=NO; self.overlay.editing=YES; self.overlay.panelCollapsed=NO; [self syncTouchRepair]; [self.overlay refresh]; }
 - (void)recordHit { if (!self.inTestDispatch) return; self.testHits++; [self.overlay refresh]; }
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.0\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRecoil frames: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.recoilFrames,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.1\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {
@@ -814,85 +876,160 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (@available(iOS 13.0,*)) view=p.buttonOptions.isPressed;
     return @{@"A":@(p.buttonA.isPressed),@"B":@(p.buttonB.isPressed),@"X":@(p.buttonX.isPressed),@"Y":@(p.buttonY.isPressed),@"LB":@(p.leftShoulder.isPressed),@"RB":@(p.rightShoulder.isPressed),@"LT":@(lt),@"RT":@(rt),@"↑":@(p.dpad.up.isPressed),@"↓":@(p.dpad.down.isPressed),@"←":@(p.dpad.left.isPressed),@"→":@(p.dpad.right.isPressed),@"L3":@(l3),@"R3":@(r3),@"Menu":@(menu),@"View":@(view)};
 }
-- (void)handleLeftStick:(GMStickSample)sample now:(CFTimeInterval)now {
-    NSString *key=@"LS";
-    if (![self bindingOn:key] || !sample.active) {
-        if ([self.touch has:key]) { [self.touch end:key]; self.leftEnds++; }
-        self.leftLastMove=0;
-        return;
+- (UIWindow *)inputWindow { return self.overlay.testing?self.overlayWindow:self.window; }
+- (GMRect)stickLimits:(NSString *)key {
+    UIWindow *w=[self inputWindow]; CGRect r=w.bounds;
+    if(self.overlay.testing) {
+        UIView *pad=[key isEqual:@"LS"]?self.overlay.testLS:self.overlay.testRS;
+        r=[pad convertRect:pad.bounds toView:w]; r=CGRectInset(r,8,8);
+    } else r=CGRectInset(r,2,2);
+    return (GMRect){CGRectGetMinX(r),CGRectGetMinY(r),CGRectGetMaxX(r),CGRectGetMaxY(r)};
+}
+- (CGPoint)stickCenter:(NSString *)key {
+    if(!self.overlay.testing) return [self pointFor:key];
+    UIView *pad=[key isEqual:@"LS"]?self.overlay.testLS:self.overlay.testRS;
+    return [pad convertPoint:CGPointMake(CGRectGetMidX(pad.bounds),CGRectGetMidY(pad.bounds)) toView:self.overlayWindow];
+}
+- (BOOL)stickEnabled:(NSString *)key { return self.overlay.testing || [self bindingOn:key]; }
+- (double)stickRadius:(NSString *)key {
+    CGRect r=[self inputWindow].bounds;
+    double radius=MIN(r.size.width,r.size.height)*[self.profile[[key isEqual:@"LS"]?@"radius":@"rightRadius"] doubleValue];
+    if(self.overlay.testing) {
+        GMRect limits=[self stickLimits:key]; radius=MIN(radius,MIN(limits.maxX-limits.minX,limits.maxY-limits.minY)*.38);
     }
-    CGPoint center=[self pointFor:key];
-    CGRect bounds=self.window.bounds;
-    if (![self.touch has:key]) {
-        // Always begin at the configured center. Retry transient hit-test or slot failures.
-        if ([self.touch begin:key at:center inWindow:self.window]) {
-            self.leftStarts++; self.leftLastMove=0;
-            if (![self.touch flush]) return;
-        } else { self.leftBeginMisses++; return; }
+    return radius;
+}
+- (GMRect)cameraLimits:(CGPoint)center {
+    GMRect limits=[self stickLimits:@"RS"];
+    CGRect r=[self inputWindow].bounds;
+    double range=MIN(r.size.width,r.size.height)*[self.profile[@"cameraRange"] doubleValue];
+    return gm_camera_bounds((GMPoint){center.x,center.y},limits,range);
+}
+- (BOOL)longSeedSafe:(CGPoint)seed center:(CGPoint)center window:(UIWindow *)w {
+    UIView *target=[w hitTest:center withEvent:nil];
+    if(!target||[w hitTest:seed withEvent:nil]!=target) return NO;
+    if(self.overlay.testing) return YES;
+    NSDictionary *bindings=self.profile[@"bindings"];
+    double clearance=MIN(w.bounds.size.width,w.bounds.size.height)*.055;
+    for(NSString *key in bindings) if(![key isEqual:@"RS"]&&[self bindingOn:key]) {
+        CGPoint p=[self pointFor:key];
+        double needed=[key isEqual:@"LS"]?MAX(clearance,[self stickRadius:@"LS"]):clearance;
+        if(hypot(p.x-seed.x,p.y-seed.y)<needed) return NO;
     }
-    double radius=MIN(bounds.size.width,bounds.size.height)*[self.profile[@"radius"] doubleValue];
-    GMPoint o=gm_offset((GMPoint){center.x,center.y},sample.vector,radius);
-    CGPoint target=GMClampPoint(CGPointMake(o.x,o.y),bounds);
-    CFTimeInterval prior=self.leftLastMove;
+    return YES;
+}
+- (BOOL)startStick:(NSString *)key sample:(GMStickSample)sample {
+    BOOL left=[key isEqual:@"LS"];
+    if([self.touch has:key]) return YES;
+    CGPoint center=[self stickCenter:key]; UIWindow *w=[self inputWindow];
+    if(!left && self.rightPacePending && [self.profile[@"swipeRight"] boolValue] && [self.profile[@"rightLong"] boolValue]) {
+        GMRect limits=[self cameraLimits:center];
+        GMPoint d={sample.vector.x,sample.vector.y*[self.profile[@"rightVertical"] doubleValue]};
+        GMPoint seed=gm_camera_seed((GMPoint){center.x,center.y},limits,d,true);
+        CGPoint candidate=CGPointMake(seed.x,seed.y);
+        if([self longSeedSafe:candidate center:center window:w]) center=candidate;
+    }
+    if(![self.touch begin:key at:center inWindow:w]) {
+        if(left) self.leftBeginMisses++; else self.rightBeginMisses++; return NO;
+    }
+    if(left) { self.leftStarts++; self.leftLastMove=0; self.leftBeganFrame=self.inputFrame; }
+    else { self.rightLastMove=0; self.rightBeganFrame=self.inputFrame; self.rightPoint=center; self.rightPacePending=NO; }
+    return YES;
+}
+- (void)moveFixed:(NSString *)key sample:(GMStickSample)sample now:(CFTimeInterval)now {
+    BOOL left=[key isEqual:@"LS"];
+    unsigned settle=[self.profile[left?@"leftWarm":@"rightWarm"] boolValue]?1:0;
+    unsigned long long began=left?self.leftBeganFrame:self.rightBeganFrame;
+    if(![self.touch has:key] || !gm_hold_ready(self.inputFrame,began,settle)) return;
+    CGPoint center=[self stickCenter:key]; double radius=[self stickRadius:key];
+    GMPoint point=gm_drag_target((GMPoint){center.x,center.y},sample.vector,radius,[self stickLimits:key]);
+    CFTimeInterval prior=left?self.leftLastMove:self.rightLastMove;
     BOOL force=gm_stick_keepalive_due(now,prior);
-    // Refresh a held contact without releasing it, changing its identity, or adding jitter.
-    if ([self.touch move:key at:target force:force]) {
-        self.leftLastMove=now;
-        if (force && prior>0) self.leftKeepalives++;
+    if([self.touch move:key at:CGPointMake(point.x,point.y) force:force]) {
+        if(left) { self.leftLastMove=now; if(force && prior>0) self.leftKeepalives++; }
+        else self.rightLastMove=now;
     }
 }
-- (void)handleRightStick:(GMStickSample)sample dt:(double)dt now:(CFTimeInterval)now recoil:(double)recoil {
-    NSString *key=@"RS"; GMPoint v=sample.vector;
-    BOOL swipe=[self.profile[@"swipeRight"] boolValue];
-    BOOL motion=gm_stick_active(v) || (swipe && fabs(recoil)>1e-10);
-    if (![self bindingOn:key] || (!sample.active && !motion)) { [self.touch end:key]; self.rightLastMove=0; return; }
-    CGPoint center=[self pointFor:key]; CGRect bounds=self.window.bounds;
-    double radius=MIN(bounds.size.width,bounds.size.height)*[self.profile[@"rightRadius"] doubleValue];
-    double vertical=[self.profile[@"rightVertical"] doubleValue];
-    if (!swipe) {
-        if (![self.touch has:key]) {
-            if (![self.touch begin:key at:center inWindow:self.window] || ![self.touch flush]) return;
-            self.rightLastMove=0;
+- (void)moveCamera:(GMStickSample)sample dt:(double)dt {
+    if(![self.touch has:@"RS"]||!gm_stick_active(sample.vector)) return;
+    unsigned settle=[self.profile[@"rightWarm"] boolValue]?1:0;
+    if(!gm_hold_ready(self.inputFrame,self.rightBeganFrame,settle)) return;
+    UIWindow *w=[self inputWindow];
+    CGPoint center=[self stickCenter:@"RS"];
+    GMPoint anchor={center.x,center.y}; GMRect limits=[self cameraLimits:center];
+    GMPoint from={self.rightPoint.x,self.rightPoint.y};
+    GMPoint delta=gm_camera_delta(sample.vector,[self stickRadius:@"RS"],[self.profile[@"rightVertical"] doubleValue],dt);
+    BOOL longStroke=[self.profile[@"rightLong"] boolValue], paced=[self.profile[@"rightPaced"] boolValue];
+    GMCameraPlan plan=gm_camera_plan(from,anchor,delta,limits,longStroke,paced);
+    // A fresh down must stay on the same UIKit hit surface as the marked anchor.
+    // Within a single game-rendering view the user still needs a control-free region.
+    if(longStroke && !paced) {
+        for(size_t i=0;i<plan.count;i++) if(plan.segments[i].restart &&
+            ![self longSeedSafe:CGPointMake(plan.segments[i].start.x,plan.segments[i].start.y) center:center window:w]) {
+            plan=gm_camera_plan(from,anchor,delta,limits,false,false);break;
         }
-        GMPoint adjusted={v.x,v.y*vertical}; double length=hypot(adjusted.x,adjusted.y);
-        if (length>1) { adjusted.x/=length; adjusted.y/=length; }
-        GMPoint o=gm_offset((GMPoint){center.x,center.y},adjusted,radius);
-        BOOL force=gm_stick_keepalive_due(now,self.rightLastMove);
-        if ([self.touch move:key at:GMClampPoint(CGPointMake(o.x,o.y),bounds) force:force]) self.rightLastMove=now;
-        return;
     }
-    // Hysteresis retains an existing swipe at zero movement, never generates drift.
-    if (!motion) return;
-    // Relative camera: retain the old speed, but allow much longer strokes independently of joystick radius.
-    // The mapped center remains the touch-down anchor, so re-seeding doesn't hit an unrelated control.
-    double range=MIN(bounds.size.width,bounds.size.height)*[self.profile[@"cameraRange"] doubleValue];
-    GMPoint anchor={center.x,center.y};
-    GMRect limits=gm_camera_bounds(anchor,(GMRect){CGRectGetMinX(bounds)+2,CGRectGetMinY(bounds)+2,CGRectGetMaxX(bounds)-2,CGRectGetMaxY(bounds)-2},range);
-    if (![self.touch has:key]) {
-        if (![self.touch begin:key at:center inWindow:self.window]) return;
-        self.rightPoint=center;
-        if (![self.touch flush]) return; // deliver Began before sending Moved, even on the first input tick
+    unsigned long long epoch=self.inputEpoch;
+    for(size_t i=0;i<plan.count;i++) {
+        GMCameraSegment seg=plan.segments[i];
+        if(seg.restart) {
+            if(![self.touch flush]||epoch!=self.inputEpoch) return;
+            [self.touch end:@"RS"]; if(![self.touch flush]||epoch!=self.inputEpoch) return;
+            CGPoint seed=CGPointMake(seg.start.x,seg.start.y);
+            if(![self.touch begin:@"RS" at:seed inWindow:w]) { self.rightBeginMisses++; return; }
+            self.rightPoint=seed; self.rightRollovers++;
+            if(![self.touch flush]||epoch!=self.inputEpoch) return;
+        }
+        CGPoint next=CGPointMake(seg.end.x,seg.end.y);
+        // The old .25pt filter quantized small camera motions into jerks.
+        // Send every real sub-point displacement, but never fabricate motion.
+        if(hypot(next.x-self.rightPoint.x,next.y-self.rightPoint.y)>1e-8 &&
+           [self.touch move:@"RS" at:next force:YES]) self.rightPoint=next;
     }
-    GMPoint remaining=gm_camera_delta(v,radius,vertical,dt,recoil);
-    // Two rollovers at most per input frame. Normally one long contact lasts around a second or more.
-    for (NSUInteger roll=0;roll<=2;roll++) {
-        GMPoint from={self.rightPoint.x,self.rightPoint.y};
-        GMSwipeStep step=gm_swipe_step(from,remaining,limits);
-        CGFloat travelled=hypot(step.next.x-from.x,step.next.y-from.y);
-        self.rightPoint=CGPointMake(step.next.x,step.next.y);
-        [self.touch move:key at:self.rightPoint force:step.clipped && travelled>0.0001];
-        if (!step.clipped || hypot(step.remaining.x,step.remaining.y)<.001) break;
-        // At the physical edge, re-anchor immediately inside this SAME display-link tick.
-        // Flush any final movement first; then end old contact and begin a new one in order.
-        if (roll==2 || (travelled<.001 && hypot(from.x-anchor.x,from.y-anchor.y)<.001)) break;
-        if (![self.touch flush]) break;
-        [self.touch end:key]; if (![self.touch flush]) break;
-        if (![self.touch begin:key at:center inWindow:self.window]) break;
-        self.rightPoint=center; self.rightRollovers++;
-        if (![self.touch flush]) break;
-        // Carry the clipped portion across the re-anchor; don't drop that frame's movement.
-        remaining=step.remaining;
+    if(paced && plan.rolloverNeeded && hypot(plan.remaining.x,plan.remaining.y)>1e-7) {
+        GMPoint seed=gm_camera_seed(anchor,limits,plan.remaining,longStroke);
+        if(longStroke&&![self longSeedSafe:CGPointMake(seed.x,seed.y) center:center window:w]) seed=anchor;
+        GMSwipeStep probe=gm_swipe_step(seed,plan.remaining,limits);
+        if(hypot(probe.next.x-seed.x,probe.next.y-seed.y)<=1e-7) return;
+        // Expose End and the next Began in DIFFERENT display-link ticks.
+        if(![self.touch flush]||epoch!=self.inputEpoch) return;
+        [self.touch end:@"RS"]; if(![self.touch flush]||epoch!=self.inputEpoch) return;
+        self.rightPacePending=YES; self.rightPacedRollovers++; self.rightRollovers++;
     }
+}
+- (void)updateSticksLeft:(GMStickSample)ls right:(GMStickSample)rs dt:(double)dt now:(CFTimeInterval)now {
+    BOOL left=[self stickEnabled:@"LS"]&&ls.active, right=[self stickEnabled:@"RS"]&&rs.active;
+    BOOL swipe=[self.profile[@"swipeRight"] boolValue];
+    if(!left && [self.touch has:@"LS"]) { [self.touch end:@"LS"]; self.leftEnds++; self.leftLastMove=0; }
+    if(!right) { [self.touch end:@"RS"]; self.rightPacePending=NO; self.rightLastMove=0; }
+    unsigned long long epoch=self.inputEpoch;
+    // Start both touches in the same batch, along with new button contacts.
+    if(left) [self startStick:@"LS" sample:ls];
+    if(right && (!swipe || gm_stick_active(rs.vector) || [self.touch has:@"RS"])) [self startStick:@"RS" sample:rs];
+    if(![self.touch flush]||epoch!=self.inputEpoch) return;
+    if(left) [self moveFixed:@"LS" sample:ls now:now];
+    if(right) {
+        if(swipe) [self moveCamera:rs dt:dt];
+        else [self moveFixed:@"RS" sample:rs now:now];
+    }
+}
+- (GMStickConfig)stickConfig:(BOOL)right {
+    NSDictionary *p=self.profile; NSString *prefix=right?@"right":@"left";
+    BOOL calibrated=[p[@"calibrationDevice"] length] && [p[@"calibrationDevice"] isEqual:self.controller.vendorName?:@"未知手柄"];
+    GMStickConfig c={
+        .inner=[p[right?@"rightDeadzone":@"deadzone"] doubleValue],
+        .outer=[p[right?@"rightOuter":@"outer"] doubleValue],
+        .sensitivity=[p[right?@"rightSensitivity":@"sensitivity"] doubleValue],
+        .power=[p[right?@"rightPower":@"leftPower"] doubleValue],
+        .smoothingMs=[p[right?@"rightSmoothing":@"smoothing"] doubleValue],
+        .centerX=calibrated?[p[[prefix stringByAppendingString:@"CenterX"]] doubleValue]:0,
+        .centerY=calibrated?[p[[prefix stringByAppendingString:@"CenterY"]] doubleValue]:0,
+        .minimum=right?([p[@"swipeRight"] boolValue]?0:[p[@"rightMin"] doubleValue]):[p[@"leftMin"] doubleValue],
+        .vertical=right&&![p[@"swipeRight"] boolValue]?[p[@"rightVertical"] doubleValue]:1,
+        .invertX=[p[[prefix stringByAppendingString:@"InvertX"]] boolValue],
+        .invertY=[p[[prefix stringByAppendingString:@"InvertY"]] boolValue]
+    };
+    return c;
 }
 - (void)expireTaps:(CFTimeInterval)now {
     BOOL changed=NO;
@@ -919,66 +1056,78 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 }
 - (void)tick:(CADisplayLink *)link {
     if (!self.active || self.filePicker) return;
-    CFTimeInterval now=link.timestamp; double dt=self.lastTick?gm_clamp(now-self.lastTick,0,.05):gm_clamp(link.targetTimestamp-link.timestamp,1.0/120.0,1.0/30.0); self.lastTick=now;
-    // Resolve the game window at input cadence, but stacking is independently checked every 3 seconds.
+    self.inputFrame++;
+    CFTimeInterval now=link.timestamp;
+    double dt=gm_frame_dt(self.lastTick?now-self.lastTick:0,link.targetTimestamp-link.timestamp); self.lastTick=now;
     UIWindow *w=self.window;
-    if (![self isGameWindow:w] || !self.overlayWindow || self.overlayWindow.windowScene!=w.windowScene || ![self.orientation isEqual:GMOrientation(w)]) {
-        [self ensureTop]; w=self.window;
-    }
+    if (![self isGameWindow:w] || !self.overlayWindow || self.overlayWindow.windowScene!=w.windowScene || ![self.orientation isEqual:GMOrientation(w)]) { [self ensureTop]; w=self.window; }
     if (!w || !self.overlayWindow) return;
-    [self syncTouchRepair]; // before controller detection; works without gamepad
+    [self syncTouchRepair];
     if (!CGSizeEqualToSize(w.bounds.size,self.lastSize)) { [self clearInputs]; self.lastSize=w.bounds.size; [self repairTopFor:w]; [self.overlay refresh]; }
-    GCController *c=nil; for (GCController *candidate in GCController.controllers) if (candidate.extendedGamepad) { if (candidate==self.controller) { c=candidate; break; } if (!c) c=candidate; }
-    if (c!=self.controller) { [self clearInputs]; self.controller=c; [self.overlay refresh]; }
-    if (now-self.lastStatus>.4) { self.lastStatus=now; if (self.overlay.editing || self.overlay.testing) [self.overlay refresh]; }
-    if (!c) return;
-    GCExtendedGamepad *p=c.extendedGamepad;
-    if (!p) return;
-    NSDictionary *buttons=[self buttons:p];
-    double outer=[self.profile[@"outer"] doubleValue], smoothing=[self.profile[@"smoothing"] doubleValue];
-    GMStickFilter lf=self.leftFilter, rf=self.rightFilter;
-    GMStickSample ls=gm_stick_advanced(&lf,p.leftThumbstick.xAxis.value,p.leftThumbstick.yAxis.value,[self.profile[@"deadzone"] doubleValue],outer,[self.profile[@"sensitivity"] doubleValue],[self.profile[@"leftPower"] doubleValue],smoothing,dt);
-    GMStickSample rs=gm_stick_advanced(&rf,p.rightThumbstick.xAxis.value,p.rightThumbstick.yAxis.value,[self.profile[@"rightDeadzone"] doubleValue],outer,[self.profile[@"rightSensitivity"] doubleValue],[self.profile[@"rightPower"] doubleValue],smoothing,dt);
-    self.leftFilter=lf; self.rightFilter=rf;
-    if (self.waitNeutral) { if ([buttons.allValues containsObject:@YES] || ls.active || rs.active) return; self.waitNeutral=NO; }
-    [self expireTaps:now];
-    if (self.overlay.testing) {
-        BOOL pressed=p.buttonA.isPressed;
-        if (pressed && !self.testPressed) { CGPoint center=[self.overlay.testTarget convertPoint:CGPointMake(self.overlay.testTarget.bounds.size.width/2,self.overlay.testTarget.bounds.size.height/2) toView:self.overlayWindow]; [self startContact:@"TEST" point:center window:self.overlayWindow mode:([self.profile[@"bindings"][@"A"][@"mode"] isEqual:@"fast"]?@"fast":@"tap") time:now]; }
-        self.testPressed=pressed; self.inTestDispatch=YES; [self.touch flush]; self.inTestDispatch=NO; return;
+    // Use controller notifications + a periodic recovery poll; do not overwrite a game's handlers.
+    if(!self.controllerCheck || now-self.controllerCheck>.5) {
+        self.controllerCheck=now;
+        GCController *c=nil; for(GCController *candidate in GCController.controllers) if(candidate.extendedGamepad) {
+            if(candidate==self.controller) { c=candidate; break; } if(!c) c=candidate;
+        }
+        if(c!=self.controller) { [self clearInputs]; self.controller=c; [self.overlay refresh]; }
     }
-    if (self.overlay.editing || !self.enabled || self.touch.failure) return;
+    GCController *c=self.controller; GCExtendedGamepad *p=c.extendedGamepad;
+    if (!p) {
+        if(self.touch.activeCount) [self clearInputs];
+        self.rawLeft=self.rawRight=(GMPoint){0,0}; self.liveLeft=self.liveRight=(GMStickSample){0};
+        if(now-self.lastLive>.1) { self.lastLive=now; [self refreshLive]; }
+        return;
+    }
+    self.rawLeft=(GMPoint){p.leftThumbstick.xAxis.value,p.leftThumbstick.yAxis.value};
+    self.rawRight=(GMPoint){p.rightThumbstick.xAxis.value,p.rightThumbstick.yAxis.value};
+    [self updateCalibration:CACurrentMediaTime()];
+    GMStickFilter lf=self.leftFilter,rf=self.rightFilter;
+    GMStickSample ls=gm_stick_pro(&lf,self.rawLeft.x,self.rawLeft.y,[self stickConfig:NO],dt);
+    GMStickSample rs=gm_stick_pro(&rf,self.rawRight.x,self.rawRight.y,[self stickConfig:YES],dt);
+    self.leftFilter=lf; self.rightFilter=rf; self.liveLeft=ls; self.liveRight=rs;
+    if (now-self.lastStatus>.4) { self.lastStatus=now; if(self.overlay.editing||self.overlay.testing) [self.overlay refresh]; }
+    if (self.overlay.editing && now-self.lastLive>.10) { self.lastLive=now; [self refreshLive]; }
+    if(self.overlay.editing || (!self.enabled&&!self.overlay.testing) || self.touch.failure) return;
+    NSDictionary *buttons=[self buttons:p];
+    if (self.waitNeutral) { if ([buttons.allValues containsObject:@YES] || (ls.active&&[self stickEnabled:@"LS"]) || (rs.active&&[self stickEnabled:@"RS"])) return; self.waitNeutral=NO; }
+    [self expireTaps:now];
+    self.inTestDispatch=self.overlay.testing;
+    self.staleContacts+=[self.touch retireStaleInWindow:[self inputWindow]];
+    if (self.overlay.testing) {
+        BOOL pressed=[buttons[@"A"] boolValue];
+        if(pressed&&!self.testPressed) {
+            CGPoint center=[self.overlay.testTarget convertPoint:CGPointMake(self.overlay.testTarget.bounds.size.width/2,self.overlay.testTarget.bounds.size.height/2) toView:self.overlayWindow];
+            [self startContact:@"TEST" point:center window:self.overlayWindow mode:([self.profile[@"bindings"][@"A"][@"mode"] isEqual:@"fast"]?@"fast":@"tap") time:now];
+        }
+        self.testPressed=pressed; self.inTestDispatch=YES;
+        [self updateSticksLeft:ls right:rs dt:dt now:now];
+        [self.touch flush]; self.inTestDispatch=NO; return;
+    }
     NSDictionary *bindings=self.profile[@"bindings"];
-    for (NSString *k in buttons) {
-        BOOL pressed=[buttons[k] boolValue]; BOOL was=[self.down[k] boolValue]; self.down[k]=@(pressed);
-        if (pressed==was) continue;
-        // Every marker for the same physical key gets its own independent touch identity.
-        for (NSString *marker in bindings) {
-            if (![GMOwnerForMarker(marker) isEqualToString:k]) continue;
-            NSString *mode=bindings[marker][@"mode"];
-            if (pressed && [self bindingOn:marker]) [self startContact:marker point:[self pointFor:marker] window:w mode:mode time:now];
-            else if (!pressed && [mode isEqual:@"hold"]) [self.touch end:marker];
+    // Deterministic button ordering; the two stick slots are reserved. Missing
+    // hold contacts are retried without repeating one-shot or fast taps.
+    for (NSString *k in GMKeys()) {
+        NSNumber *value=buttons[k]; if(!value) continue;
+        BOOL pressed=value.boolValue, was=[self.down[k] boolValue]; self.down[k]=@(pressed);
+        if(!pressed&&!was) continue;
+        NSArray *markers=GMMarkersForButton(k);
+        for(NSString *marker in markers) {
+            NSString *mode=bindings[marker][@"mode"]; if(!mode) continue;
+            BOOL hold=[mode isEqual:@"hold"];
+            if(pressed&&[self bindingOn:marker]&&(!was||(hold&&![self.touch has:marker])))
+                [self startContact:marker point:[self pointFor:marker] window:w mode:mode time:now];
+            else if(!pressed&&was&&hold) [self.touch end:marker];
         }
     }
-    NSString *fire=self.profile[@"fireKey"]?:@"RT";
-    BOOL firing=NO;
-    if ([self.profile[@"recoilOn"] boolValue] && [self bindingOn:@"RS"] &&
-        [self.profile[@"swipeRight"] boolValue] && [buttons[fire] boolValue]) {
-        // Require a real mapped hold contact rather than blindly compensating a button press.
-        for (NSString *marker in bindings) if ([GMOwnerForMarker(marker) isEqual:fire] &&
-            [bindings[marker][@"mode"] isEqual:@"hold"] && [self bindingOn:marker] && [self.touch has:marker]) {firing=YES;break;}
-    }
-    GMRecoil rc=self.recoilState;
-    double amount=gm_recoil_delta(&rc,firing,now,dt,[self.profile[@"recoilDelay"] doubleValue],
-        MIN(w.bounds.size.width,w.bounds.size.height)*[self.profile[@"recoilStrength"] doubleValue],[self.profile[@"recoilReverse"] boolValue]);
-    self.recoilState=rc;
-    if (fabs(amount)>1e-10) self.recoilFrames++;
-    [self handleLeftStick:ls now:now]; [self handleRightStick:rs dt:dt now:now recoil:amount];
+    [self updateSticksLeft:ls right:rs dt:dt now:now];
     if (![self.touch flush]) { self.enabled=NO; self.profile[@"enabled"]=@NO; [self save]; [self writeDiagnostic]; [self.overlay refresh]; }
 }
+
 @end
 
 // A single instance per guest process, no Substrate/ElleKit hook dependency.
+#ifndef GM_RUNTIME_TEST
 __attribute__((constructor)) static void GMEntry(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         static GMMapper *mapper=nil;
@@ -986,3 +1135,5 @@ __attribute__((constructor)) static void GMEntry(void) {
         mapper=[GMMapper new]; [mapper install];
     });
 }
+
+#endif
