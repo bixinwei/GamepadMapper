@@ -1,0 +1,28 @@
+name: H5GG original interface and real VM tests
+on:
+  push:
+    branches: [h5gg-livecontainer]
+    paths:
+      - 'h5gg-original/**'
+      - '.github/workflows/h5gg-original.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-iphoneos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: H5GG/H5GG
+          ref: b47b56676c89124362bd11aa3aaf95b02c07ca22
+          path: upstream
+      - name: Test actual upstream engine and build iPhoneOS dylib
+        run: bash h5gg-original/build.sh
+      - name: Upload dylib and native VM self-test logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: H5GG-original-LiveContainer-arm64
+          path: h5gg-original-dist/

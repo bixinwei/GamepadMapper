@@ -1,0 +1,8 @@
+# Original H5GG LiveContainer compatibility build
+
+Source: H5GG/H5GG at b47b56676c89124362bd11aa3aaf95b02c07ca22 (MIT; bundled ldid AGPL source remains at that upstream commit). The user's binary's embedded Chinese and English HTML matched the upstream files verbatim ignoring trailing newline. Build from upstream with a small inspectable patch, preserving the original H5GG native floating UI, HTML, JS API and JJMemoryEngine. The default address upper limit is the only HTML change. It is expanded from 0x200000000 to 0x800000000000.
+
+- Original region mapping and scan predicates remain. Readable prefixes of regions are processed in bounded chunks; when there is an unreadable page, subsequent blocks are still scanned. Failed remaps attempt safe copy fallback. Refinement retries the original candidate address when the old mapping is not available, never reads beyond a truncated region.
+- Same-process only; writes only to ordinary writable non-executable memory. No cross-process target or permission escalation.
+- Automatic real in-process memory self-test when the original h5ggEngine creates its instance; report in Documents/H5GG-SelfTest.txt and available via h5gg.selfTest(). Native macOS jobs run the same actual engine on real mapped memory, test 100→125 refresh/refine and verify write/readback, including addresses on both sides of an unreadable guard page. macOS tests are not an iOS device test.
+- Unmodified upstream binary/source and patch are available in GitHub. To rebuild, check out upstream at the pinned commit as upstream/, then run h5gg-original/build.sh on macOS with Xcode. Runtime compatibility with iOS 27 and a particular guest engine needs device testing.
