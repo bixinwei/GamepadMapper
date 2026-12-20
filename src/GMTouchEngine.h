@@ -1,0 +1,16 @@
+#import <UIKit/UIKit.h>
+NS_ASSUME_NONNULL_BEGIN
+@interface GMTouchEngine : NSObject
+@property(nonatomic, readonly) NSUInteger activeCount;
+@property(nonatomic, readonly) NSUInteger sentFrames;
+@property(nonatomic, readonly, nullable) NSString *failure;
+// All points are in the target UIWindow's coordinate system, all calls on main thread.
+- (BOOL)begin:(NSString *)key at:(CGPoint)p inWindow:(UIWindow *)window;
+- (void)move:(NSString *)key at:(CGPoint)p;
+- (void)end:(NSString *)key;
+- (BOOL)has:(NSString *)key;
+- (BOOL)flush;
+- (void)cancelAll;
+- (void)resetFailure;
+@end
+NS_ASSUME_NONNULL_END
