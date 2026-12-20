@@ -1,6 +1,6 @@
-# GamepadMapper 0.3 · LiveContainer 手柄触摸映射（实验原型）
+# GamepadMapper 0.4 · LiveContainer 手柄触摸映射（实验原型）
 
-目标：为通过 LiveContainer 运行、不原生支持手柄的 iOS 游戏提供按键和摇杆到应用内触摸的映射。无需越狱、设计不依赖 JIT、Substrate 或 ElleKit hook。**v0.3 新增按下触发的短触摸、多点映射、拖动浮窗及 JSON 方案导入/导出。保留 v0.2 的 3 秒置顶巡检。没有在 iOS 27.0.1 真机完成验证。**
+目标：为通过 LiveContainer 运行、不原生支持手柄的 iOS 游戏提供按键和摇杆到应用内触摸的映射。无需越狱、设计不依赖 JIT、Substrate 或 ElleKit hook。**v0.4 优化右摇杆连续视角滑动，延长滑程并在同一帧内完成回零续滑。保留 v0.3 的多点、长按、拖动浮窗、JSON 导入导出及置顶。没有在 iOS 27.0.1 真机完成验证。**
 
 ## 第一版的功能
 
@@ -77,3 +77,8 @@
 - [成功的 GitHub Actions 构建](https://github.com/bixinwei/GamepadMapper/actions/runs/50602718485)
 - [GamepadMapper-arm64 ZIP（需登录 GitHub）](https://github.com/bixinwei/GamepadMapper/actions/runs/50602718485/artifacts/17355979956)
 - ZIP 根目录的 `GamepadMapper.dylib` 是 iPhoneOS arm64 动态库。SHA256: `64581b03e561e73a5116bd2c9655b4eba5962a17b086a7f842ce854a3e94f58b`。
+
+## v0.4 右摇杆平滑滑动
+
+- 右摇杆滑动模式的滑程与虚拟摇杆半径分开设置（默认屏幕短边 55%，可调 15%–90%），原滑动速度不变。触摸到当前区域或屏幕边缘时，在同一个输入帧中顺序发送最终 Moved、Ended、新 Began，并把剩余位移带入新触摸。不会再固定空掉数帧。
+- 如果仍有顿挫，先把 RS 映射中心拖到游戏空白视角区，远离屏幕边缘，然后提高「滑程」。用较小滑程可以避免游戏在超长触摸时触发其他手势。部分引擎在每次抬手时仍可能短暂重置视角，因此不能保证完全无顿挫。RS 摇杆模式未改变。

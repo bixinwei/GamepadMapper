@@ -3,6 +3,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 typedef struct { double x, y; } GMPoint;
+typedef struct { double minX, minY, maxX, maxY; } GMRect;
+typedef struct { GMPoint next, remaining; bool clipped; } GMSwipeStep;
+GMRect gm_camera_bounds(GMPoint anchor, GMRect window, double range);
+GMSwipeStep gm_swipe_step(GMPoint from, GMPoint delta, GMRect limits);
 double gm_clamp(double value, double lo, double hi);
 GMPoint gm_stick(double x, double y, double deadzone, double sensitivity);
 GMPoint gm_offset(GMPoint center, GMPoint delta, double radius);

@@ -19,3 +19,27 @@ GMPoint gm_offset(GMPoint center, GMPoint delta, double radius) {
 }
 bool gm_trigger_pressed(double value, bool wasPressed) { return isfinite(value) && value >= (wasPressed ? 0.25 : 0.35); }
 bool gm_stick_active(GMPoint p) { return hypot(p.x,p.y) > 0.001; }
+
+
+// Compute a long, rectangular camera region around the user-selected anchor.
+// The window argument has already been inset to keep touches off the edge.
+GMRect gm_camera_bounds(GMPoint anchor, GMRect window, double range) {
+    range=gm_clamp(range,1.0,10000.0);
+    return (GMRect){fmax(window.minX,anchor.x-range),fmax(window.minY,anchor.y-range),
+                    fmin(window.maxX,anchor.x+range),fmin(window.maxY,anchor.y+range)};
+}
+GMSwipeStep gm_swipe_step(GMPoint from, GMPoint delta, GMRect limits) {
+    from.x=gm_clamp(from.x,limits.minX,limits.maxX);
+    from.y=gm_clamp(from.y,limits.minY,limits.maxY);
+    if (!isfinite(delta.x) || !isfinite(delta.y)) return (GMSwipeStep){from,{0,0},false};
+    // Clip along the motion vector, preserving the angle and unused displacement.
+    double t=1.0;
+    if (delta.x>0) t=fmin(t,(limits.maxX-from.x)/delta.x);
+    else if (delta.x<0) t=fmin(t,(limits.minX-from.x)/delta.x);
+    if (delta.y>0) t=fmin(t,(limits.maxY-from.y)/delta.y);
+    else if (delta.y<0) t=fmin(t,(limits.minY-from.y)/delta.y);
+    t=gm_clamp(t,0,1);
+    GMPoint next={gm_clamp(from.x+delta.x*t,limits.minX,limits.maxX),
+                  gm_clamp(from.y+delta.y*t,limits.minY,limits.maxY)};
+    return (GMSwipeStep){next,{delta.x*(1-t),delta.y*(1-t)},t<1.0-1e-9};
+}
