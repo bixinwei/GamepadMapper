@@ -18,6 +18,10 @@ static NSString *GMOwnerForMarker(NSString *key) {
 }
 static BOOL GMStickKey(NSString *key) { return [key isEqualToString:@"LS"] || [key isEqualToString:@"RS"]; }
 static NSString *GMDefaultMode(NSString *key) { return ([key isEqualToString:@"LT"] || [key isEqualToString:@"RT"] || GMStickKey(key))?@"hold":@"tap"; }
+static BOOL GMTransformNear(CGAffineTransform a,CGAffineTransform b) {
+    return fabs(a.a-b.a)<1e-6 && fabs(a.b-b.b)<1e-6 && fabs(a.c-b.c)<1e-6 &&
+           fabs(a.d-b.d)<1e-6 && fabs(a.tx-b.tx)<1e-4 && fabs(a.ty-b.ty)<1e-4;
+}
 static UIColor *GMAccent(void) { return [UIColor colorWithRed:0.25 green:0.86 blue:0.65 alpha:1]; }
 static NSString *GMOrientation(UIWindow *w) { return w.bounds.size.width>=w.bounds.size.height?@"landscape":@"portrait"; }
 static CGPoint GMClampPoint(CGPoint p, CGRect bounds) { return CGPointMake(gm_clamp(p.x,CGRectGetMinX(bounds)+2,CGRectGetMaxX(bounds)-2),gm_clamp(p.y,CGRectGetMinY(bounds)+2,CGRectGetMaxY(bounds)-2)); }
@@ -36,12 +40,12 @@ static NSMutableDictionary *GMDefaults(void) {
     double xy[][2]={{.82,.68},{.91,.79},{.71,.79},{.82,.89},{.10,.13},{.90,.13},{.11,.28},{.89,.28},{.25,.50},{.25,.74},{.15,.62},{.35,.62},{.16,.86},{.70,.60},{.5,.12},{.40,.12},{.21,.75},{.73,.45}};
     NSMutableDictionary *map=[NSMutableDictionary new];
     for (NSUInteger i=0;i<keys.count;i++) map[keys[i]]=[@{@"x":@(xy[i][0]),@"y":@(xy[i][1]),@"on":@([keys[i] isEqualToString:@"A"]),@"mode":GMDefaultMode(keys[i])} mutableCopy];
-    return [@{@"bindings":map,@"enabled":@NO,@"deadzone":@.15,@"sensitivity":@1.0,@"radius":@.115,@"cameraRange":@.55,@"swipeRight":@YES,@"bubbleX":@.95,@"bubbleY":@.08} mutableCopy];
+    return [@{@"bindings":map,@"enabled":@NO,@"deadzone":@.15,@"sensitivity":@1.0,@"radius":@.115,@"cameraRange":@.55,@"swipeRight":@YES,@"rotate180":@NO,@"bubbleX":@.95,@"bubbleY":@.08} mutableCopy];
 }
 static NSMutableDictionary *GMParseProfile(id raw) {
     NSMutableDictionary *p=GMDefaults(); if (![raw isKindOfClass:NSDictionary.class]) return p;
     NSDictionary *r=raw;
-    for (NSString *k in @[@"enabled",@"swipeRight"]) if ([r[k] isKindOfClass:NSNumber.class]) p[k]=@([r[k] boolValue]);
+    for (NSString *k in @[@"enabled",@"swipeRight",@"rotate180"]) if ([r[k] isKindOfClass:NSNumber.class]) p[k]=@([r[k] boolValue]);
     if ([r[@"deadzone"] isKindOfClass:NSNumber.class]) p[@"deadzone"]=@(gm_clamp([r[@"deadzone"] doubleValue],.03,.5));
     if ([r[@"sensitivity"] isKindOfClass:NSNumber.class]) p[@"sensitivity"]=@(gm_clamp([r[@"sensitivity"] doubleValue],.3,2.5));
     if ([r[@"radius"] isKindOfClass:NSNumber.class]) p[@"radius"]=@(gm_clamp([r[@"radius"] doubleValue],.04,.25));
@@ -73,6 +77,7 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 @property(nonatomic,strong) UIButton *enableButton;
 @property(nonatomic,strong) UIButton *testButton;
 @property(nonatomic,strong) UIButton *rightModeButton;
+@property(nonatomic,strong) UIButton *rotationButton;
 @property(nonatomic,strong) UILabel *selectionLabel;
 @property(nonatomic,strong) UIButton *selectedEnable;
 @property(nonatomic,strong) UIButton *selectedMode;
@@ -125,6 +130,10 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 @property(nonatomic) NSUInteger topRepairs;
 @property(nonatomic,strong) CADisplayLink *clock;
 @property(nonatomic,weak) UIWindow *window;
+@property(nonatomic,weak) UIView *rotationTarget;
+@property(nonatomic) CGAffineTransform rotationBase;
+@property(nonatomic) CGAffineTransform rotationApplied;
+@property(nonatomic) NSUInteger rotationRepairs;
 @property(nonatomic,strong) GCController *controller;
 @property(nonatomic,strong) NSMutableDictionary *profiles;
 @property(nonatomic,strong) NSMutableDictionary *profile;
@@ -159,6 +168,11 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 - (void)writeDiagnostic;
 - (void)resetProfile;
 - (void)flipRightMode;
+- (void)toggleRotation;
+- (void)syncRotation;
+- (void)restoreRotation;
+- (CGPoint)rotatedPoint:(CGPoint)p;
+- (BOOL)rotationActive;
 - (CGPoint)pointFor:(NSString *)key;
 - (CGPoint)markerPointFor:(NSString *)key;
 - (void)ensureTop;
@@ -204,6 +218,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     _enableButton=GMButton(@"启用",self,@selector(onEnable)); [_panel addSubview:_enableButton];
     _testButton=GMButton(@"A 键自检",self,@selector(onTest)); [_panel addSubview:_testButton];
     _rightModeButton=GMButton(@"右摇杆",self,@selector(onRight)); [_panel addSubview:_rightModeButton];
+    _rotationButton=GMButton(@"画面0°",self,@selector(onRotation)); _rotationButton.titleLabel.minimumScaleFactor=.60; [_panel addSubview:_rotationButton];
     UIButton *reset=GMButton(@"重置",self,@selector(onReset)); reset.tag=101; [_panel addSubview:reset];
     UIButton *close=GMButton(@"保存关闭",self,@selector(onClose)); close.tag=102; [_panel addSubview:close];
     UIButton *collapse=GMButton(@"收起",self,@selector(onCollapse)); collapse.tag=103; [_panel addSubview:collapse];
@@ -254,6 +269,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 - (void)onEnable { [self.mapper toggleEnabled]; }
 - (void)onTest { [self.mapper startTest]; }
 - (void)onRight { [self.mapper flipRightMode]; }
+- (void)onRotation { [self.mapper toggleRotation]; }
 - (void)onReset { [self.mapper resetProfile]; }
 - (void)onExitTest { [self.mapper stopTest]; }
 - (void)onHit { [self.mapper recordHit]; }
@@ -270,8 +286,8 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     _panel.frame=CGRectMake(MAX(safe.left+4,(w-panelW)/2),safe.top+4,panelW,204);
     _status.frame=CGRectMake(8,3,panelW-62,30);
     [_panel viewWithTag:103].frame=CGRectMake(panelW-50,4,44,26);
-    NSArray *buttons=@[_enableButton,_testButton,_rightModeButton,[_panel viewWithTag:101],[_panel viewWithTag:102]];
-    CGFloat bw=(panelW-28)/5;
+    NSArray *buttons=@[_enableButton,_testButton,_rightModeButton,_rotationButton,[_panel viewWithTag:101],[_panel viewWithTag:102]];
+    CGFloat bw=(panelW-32)/6;
     for (NSUInteger i=0;i<buttons.count;i++) ((UIView *)buttons[i]).frame=CGRectMake(6+i*(bw+4),34,bw,30);
     NSArray *labels=@[_deadLabel,_sensitivityLabel,_radiusLabel,_cameraRangeLabel],*sliders=@[_deadSlider,_sensitivitySlider,_radiusSlider,_cameraRangeSlider];
     CGFloat cw=(panelW-28)/4;
@@ -299,6 +315,10 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     [self.enableButton setTitle:self.mapper.enabled?@"已启用":@"启用" forState:UIControlStateNormal];
     self.enableButton.backgroundColor=self.mapper.enabled?[UIColor colorWithRed:.05 green:.40 blue:.29 alpha:1]:[UIColor colorWithWhite:.25 alpha:1];
     [self.rightModeButton setTitle:[self.mapper.profile[@"swipeRight"] boolValue]?@"RS:滑动":@"RS:摇杆" forState:UIControlStateNormal];
+    BOOL wantsRotation=[self.mapper.profile[@"rotate180"] boolValue];
+    self.rotationButton.enabled=[self.mapper.orientation isEqual:@"landscape"];
+    [self.rotationButton setTitle:wantsRotation?@"画面180°":@"画面0°" forState:UIControlStateNormal];
+    self.rotationButton.backgroundColor=wantsRotation?([self.mapper rotationActive]?[UIColor colorWithRed:.05 green:.40 blue:.29 alpha:1]:[UIColor colorWithRed:.55 green:.35 blue:.08 alpha:1]):[UIColor colorWithWhite:.25 alpha:1];
     self.status.text=[self.mapper statusText];
     NSString *selected=self.mapper.selectedKey;
     NSDictionary *binding=selected?self.mapper.profile[@"bindings"][selected]:nil;
@@ -335,7 +355,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
     if (self.active) [self ensureTop];
-    NSLog(@"[GamepadMapper 0.5] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"[GamepadMapper 0.6] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
 - (void)onInactive:(NSNotification *)n { self.active=NO; self.clock.paused=YES; [self clearInputs]; self.overlayWindow.hidden=YES; }
 - (void)onActive:(NSNotification *)n { self.active=YES; self.lastTick=0; self.clock.paused=NO; self.waitNeutral=YES; [self ensureTop]; }
@@ -380,7 +400,58 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     }
     return best;
 }
+// Keep the game's window coordinate system and GM's separate overlay unrotated.
+- (UIView *)rotationView {
+    UIWindow *w=self.window; if (!w) return nil;
+    UIView *root=w.rootViewController.viewIfLoaded;
+    if (root && root.window==w && root.superview && !CGRectIsEmpty(root.bounds)) return root;
+    // Old engines without a root controller may install their render view directly in the window.
+    UIView *best=nil; CGFloat bestArea=0;
+    for (UIView *v in w.subviews) {
+        if (v.hidden || v.alpha<.01 || CGRectIsEmpty(v.bounds)) continue;
+        CGFloat area=v.bounds.size.width*v.bounds.size.height;
+        if (area>bestArea) { best=v; bestArea=area; }
+    }
+    return best;
+}
+- (BOOL)rotationActive {
+    UIView *v=self.rotationTarget;
+    return v && v.window==self.window && GMTransformNear(v.transform,self.rotationApplied);
+}
+- (void)restoreRotation {
+    UIView *v=self.rotationTarget;
+    if (v && GMTransformNear(v.transform,self.rotationApplied)) {
+        CGAffineTransform base=self.rotationBase;
+        [UIView performWithoutAnimation:^{ v.transform=base; }];
+    }
+    self.rotationTarget=nil;
+}
+- (void)syncRotation {
+    BOOL want=[self.profile[@"rotate180"] boolValue] && [self.orientation isEqual:@"landscape"] && !self.filePicker;
+    UIView *target=want?[self rotationView]:nil;
+    if (target==self.rotationTarget && (!target || [self rotationActive])) return;
+    [self clearInputs];
+    [self restoreRotation];
+    if (target) {
+        self.rotationBase=target.transform;
+        // Exact half-turn, composed with (rather than replacing) the game's base transform.
+        self.rotationApplied=CGAffineTransformConcat(self.rotationBase,CGAffineTransformMake(-1,0,0,-1,0,0));
+        CGAffineTransform rotated=self.rotationApplied;
+        [UIView performWithoutAnimation:^{ target.transform=rotated; }];
+        self.rotationTarget=target;
+        self.rotationRepairs++;
+    }
+    [self.overlay refresh];
+}
+- (CGPoint)rotatedPoint:(CGPoint)p {
+    if (![self rotationActive]) return p;
+    UIView *v=self.rotationTarget;
+    CGPoint center=[v.superview convertPoint:v.center toView:self.window];
+    GMPoint rotated=gm_rotate180_point((GMPoint){p.x,p.y},(GMPoint){center.x,center.y});
+    return CGPointMake(rotated.x,rotated.y);
+}
 - (void)detachOverlay {
+    [self restoreRotation];
     self.overlayWindow.hidden=YES;
     self.overlayWindow.mapperView=nil;
     self.overlayWindow.rootViewController=nil;
@@ -402,7 +473,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     ow.rootViewController=vc; ow.mapperView=self.overlay;
     // Do NOT call makeKeyAndVisible: that can steal the game's existing key window.
     ow.hidden=NO;
-    [self.overlay refresh]; [self repairTopFor:w];
+    [self syncRotation]; [self.overlay refresh]; [self repairTopFor:w];
 }
 - (void)repairTopFor:(UIWindow *)game {
     GMOverlayWindow *ow=self.overlayWindow;
@@ -433,7 +504,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
     if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
     if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
-    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 0.5] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 0.6] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
 }
 - (void)ensureTop {
     if (!self.active || self.filePicker) return;
@@ -445,7 +516,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (w!=self.window || !self.overlayWindow || self.overlayWindow.windowScene!=w.windowScene || ![self.orientation isEqual:GMOrientation(w)]) {
         [self attachTo:w]; return;
     }
-    [self repairTopFor:w];
+    [self syncRotation]; [self repairTopFor:w];
 }
 - (void)save {
     if (!self.profilePath || !self.profile || !self.orientation) return;
@@ -453,7 +524,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     NSError *e=nil; NSData *data=[NSJSONSerialization dataWithJSONObject:self.profiles options:NSJSONWritingPrettyPrinted error:&e];
     if (!data || ![data writeToFile:self.profilePath options:NSDataWritingAtomic error:&e]) { self.note=@"配置保存失败"; NSLog(@"[GamepadMapper] save: %@",e); }
 }
-- (CGPoint)pointFor:(NSString *)key { NSDictionary *b=self.profile[@"bindings"][key]; CGRect r=self.window.bounds; return GMClampPoint(CGPointMake(r.origin.x+[b[@"x"] doubleValue]*r.size.width,r.origin.y+[b[@"y"] doubleValue]*r.size.height),r); }
+- (CGPoint)pointFor:(NSString *)key { NSDictionary *b=self.profile[@"bindings"][key]; CGRect r=self.window.bounds; CGPoint canonical=CGPointMake(r.origin.x+[b[@"x"] doubleValue]*r.size.width,r.origin.y+[b[@"y"] doubleValue]*r.size.height); return GMClampPoint([self rotatedPoint:canonical],r); }
 - (CGPoint)markerPointFor:(NSString *)key {
     CGPoint gamePoint=[self pointFor:key];
     UIWindow *game=self.window; GMOverlayWindow *ow=self.overlayWindow;
@@ -467,6 +538,8 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     CGRect r=self.window.bounds; if (CGRectIsEmpty(r) || !self.overlayWindow) return;
     CGPoint overlayPoint=[self.overlay convertPoint:p toView:self.overlayWindow];
     p=[self.overlayWindow convertPoint:overlayPoint toWindow:self.window];
+    // A half turn is its own inverse; save canonical coordinates for both modes.
+    p=[self rotatedPoint:p];
     NSMutableDictionary *b=self.profile[@"bindings"][key]; if (!b) return; self.selectedKey=key; b[@"x"]=@(gm_clamp((p.x-r.origin.x)/r.size.width,.02,.98)); b[@"y"]=@(gm_clamp((p.y-r.origin.y)/r.size.height,.02,.98)); b[@"on"]=@YES;
     [self.overlay refresh]; [self.overlay layoutIfNeeded];
 }
@@ -522,14 +595,14 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (!incoming.count) { self.note=@"未找到横屏/竖屏映射"; [self.overlay refresh]; return NO; }
     [self clearInputs]; [self.profiles addEntriesFromDictionary:incoming];
     self.profile=self.profiles[self.orientation]?:GMDefaults(); self.profile[@"enabled"]=@NO; self.enabled=NO; self.selectedKey=nil;
-    self.note=@"导入成功 · 检查位置后启用"; [self save]; [self.overlay refresh]; return YES;
+    self.note=@"导入成功 · 检查位置后启用"; [self syncRotation]; [self save]; [self.overlay refresh]; return YES;
 }
 - (void)importClipboard { NSString *text=UIPasteboard.generalPasteboard.string; [self applyImportedData:[text dataUsingEncoding:NSUTF8StringEncoding]]; }
 - (BOOL)presentPicker:(UIDocumentPickerViewController *)picker exporting:(BOOL)exporting {
     UIViewController *presenter=self.window.rootViewController;
     while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed) presenter=presenter.presentedViewController;
     if (!presenter || presenter.isBeingDismissed || !presenter.viewIfLoaded.window || self.filePicker) return NO;
-    [self clearInputs]; self.filePicker=picker; self.pickerExporting=exporting; self.pickerStarted=CACurrentMediaTime(); picker.delegate=self;
+    [self clearInputs]; [self restoreRotation]; self.filePicker=picker; self.pickerExporting=exporting; self.pickerStarted=CACurrentMediaTime(); picker.delegate=self;
     self.overlayWindow.hidden=YES;
     [presenter presentViewController:picker animated:YES completion:nil];
     picker.presentationController.delegate=self;
@@ -572,8 +645,15 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController { if (presentationController.presentedViewController==self.filePicker) [self finishPicker]; }
 - (void)toggleEditor { if (self.overlay.testing) { [self stopTest]; return; } [self clearInputs]; self.overlay.editing=!self.overlay.editing; self.overlay.panelCollapsed=NO; if (!self.overlay.editing) [self save]; [self.overlay refresh]; }
 - (void)toggleEnabled { [self clearInputs]; if (!self.enabled) [self.touch resetFailure]; self.enabled=!self.enabled; self.profile[@"enabled"]=@(self.enabled); [self save]; [self.overlay refresh]; }
+- (void)toggleRotation {
+    if (![self.orientation isEqual:@"landscape"]) return;
+    self.profile[@"rotate180"]=@(![self.profile[@"rotate180"] boolValue]);
+    [self syncRotation];
+    self.note=[self.profile[@"rotate180"] boolValue]?([self rotationActive]?@"画面已旋转180°":@"等待游戏画面"):@"原始画面";
+    [self save]; [self.overlay refresh];
+}
 - (void)flipRightMode { self.profile[@"swipeRight"]=@(![self.profile[@"swipeRight"] boolValue]); [self clearInputs]; [self save]; [self.overlay refresh]; }
-- (void)resetProfile { [self clearInputs]; self.selectedKey=nil; self.profile=GMDefaults(); self.enabled=NO; [self.touch resetFailure]; [self save]; [self.overlay refresh]; }
+- (void)resetProfile { [self clearInputs]; self.selectedKey=nil; self.profile=GMDefaults(); self.enabled=NO; [self.touch resetFailure]; [self syncRotation]; [self save]; [self.overlay refresh]; }
 - (void)slidersChanged { if (!self.overlay.editing) return; self.profile[@"deadzone"]=@(self.overlay.deadSlider.value); self.profile[@"sensitivity"]=@(self.overlay.sensitivitySlider.value); self.profile[@"radius"]=@(self.overlay.radiusSlider.value); self.profile[@"cameraRange"]=@(self.overlay.cameraRangeSlider.value); [self save]; [self.overlay refresh]; }
 - (void)startTest { [self clearInputs]; [self.touch resetFailure]; self.testHits=0; self.testFrames=self.touch.sentFrames; self.overlay.editing=NO; self.overlay.testing=YES; [self.overlay refresh]; [self.overlay layoutIfNeeded]; }
 - (void)stopTest { [self clearInputs]; [self writeDiagnostic]; self.overlay.testing=NO; self.overlay.editing=YES; self.overlay.panelCollapsed=NO; [self.overlay refresh]; }
@@ -581,7 +661,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 0.5\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 0.6\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRotation requested: %@\nRotation applied: %@\nRotation applications: %lu\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,[self.profile[@"rotate180"] boolValue]?@"180":@"0",[self rotationActive]?@"180":@"0",(unsigned long)self.rotationRepairs,self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {
@@ -599,6 +679,8 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 }
 - (void)handleStick:(NSString *)key vector:(GMPoint)v dt:(double)dt {
     if (![self bindingOn:key] || !gm_stick_active(v)) { [self.touch end:key]; return; }
+    // The anchor follows rotation; stick deltas remain in visible window coordinates.
+    // UIKit hit-testing and locationInView apply the view transform themselves.
     CGPoint center=[self pointFor:key]; CGRect bounds=self.window.bounds;
     double radius=MIN(bounds.size.width,bounds.size.height)*[self.profile[@"radius"] doubleValue];
     BOOL swipe=[key isEqual:@"RS"] && [self.profile[@"swipeRight"] boolValue];
@@ -663,7 +745,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
         [self ensureTop]; w=self.window;
     }
     if (!w || !self.overlayWindow) return;
-    if (!CGSizeEqualToSize(w.bounds.size,self.lastSize)) { [self clearInputs]; self.lastSize=w.bounds.size; [self repairTopFor:w]; [self.overlay refresh]; }
+    if (!CGSizeEqualToSize(w.bounds.size,self.lastSize)) { [self clearInputs]; self.lastSize=w.bounds.size; [self syncRotation]; [self repairTopFor:w]; [self.overlay refresh]; }
     GCController *c=nil; for (GCController *candidate in GCController.controllers) if (candidate.extendedGamepad) { if (candidate==self.controller) { c=candidate; break; } if (!c) c=candidate; }
     if (c!=self.controller) { [self clearInputs]; self.controller=c; [self.overlay refresh]; }
     if (now-self.lastStatus>.4) { self.lastStatus=now; if (self.overlay.editing || self.overlay.testing) [self.overlay refresh]; }

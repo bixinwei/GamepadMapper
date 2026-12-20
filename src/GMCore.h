@@ -14,4 +14,6 @@ bool gm_trigger_pressed(double value, bool wasPressed);
 bool gm_stick_active(GMPoint p);
 // With expire-before-start ordering, a fast tap expires on the next tick.
 double gm_tap_deadline(double now, bool fast);
+// A half-turn maps a point around the view center; applying twice is identity.
+GMPoint gm_rotate180_point(GMPoint p, GMPoint center);
 #endif

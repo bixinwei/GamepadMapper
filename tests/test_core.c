@@ -39,5 +39,17 @@ int main(void) {
         while (now+frames*1.0/hz<tap) frames++;
         assert(now+frames*1.0/hz>=tap && (frames==1 || now+(frames-1)*1.0/hz<tap));
     }
-    puts("PASS: stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity; fast tap deadlines at 30/60/120 Hz");
+    GMPoint c={400,180}, canonical={100,70};
+    GMPoint visual=gm_rotate180_point(canonical,c);
+    assert(visual.x==700 && visual.y==290);
+    GMPoint restored=gm_rotate180_point(visual,c);
+    assert(restored.x==canonical.x && restored.y==canonical.y);
+    // Non-origin/non-full-screen view, and a dragged mapping saved/reloaded in canonical space.
+    c=(GMPoint){321.5,200.25}; visual=(GMPoint){172.75,330.5};
+    canonical=gm_rotate180_point(visual,c);
+    restored=gm_rotate180_point(canonical,c);
+    assert(fabs(restored.x-visual.x)<1e-9 && fabs(restored.y-visual.y)<1e-9);
+    GMPoint right=gm_offset(visual,(GMPoint){1,0},25);
+    assert(right.x>visual.x && right.y==visual.y);
+    puts("PASS: stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity; fast tap deadlines at 30/60/120 Hz; reversible half-turn mapping and visual stick direction");
 }
