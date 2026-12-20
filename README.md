@@ -1,11 +1,12 @@
-# GamepadMapper 0.1 · LiveContainer 手柄触摸映射（实验原型）
+# GamepadMapper 0.2 · LiveContainer 手柄触摸映射（实验原型）
 
-目标：为通过 LiveContainer 运行、不原生支持手柄的 iOS 游戏提供按键和摇杆到应用内触摸的映射。无需越狱、设计不依赖 JIT、Substrate 或 ElleKit hook。**GitHub Actions 已完成 iPhoneOS ARM64 编译，产物可在下方构建记录下载；没有在 iOS 27.0.1 真机验证。**
+目标：为通过 LiveContainer 运行、不原生支持手柄的 iOS 游戏提供按键和摇杆到应用内触摸的映射。无需越狱、设计不依赖 JIT、Substrate 或 ElleKit hook。**v0.2 更新独立悬浮窗口与 3 秒置顶巡检，新的 GitHub Actions 编译将随代码提交自动触发；没有在 iOS 27.0.1 真机验证。**
 
 ## 第一版的功能
 
 - 捕获系统 GameController 扩展手柄输入（兼容性取决于 iOS 能否识别该手柄）。支持 A/B/X/Y、LB/RB、LT/RT、方向键、L3/R3、Menu/View、左右摇杆。
-- 在游戏窗口的 `GM` 浮层中编辑坐标：拖动标记自动启用，点击标记切换启用状态。点「收起」可以编辑被面板遮挡的标记，点「面板」重新展开。
+- 在与游戏同场景的独立高层窗口中显示 `GM` 浮层；每 3 秒检测可见窗口层级、隐藏状态与透明度，必要时恢复显示和置顶。普通模式空白区域触摸穿透，不改变游戏的 keyWindow。
+- 在 `GM` 浮层中编辑坐标：拖动标记自动启用，点击标记切换启用状态。点「收起」可以编辑被面板遮挡的标记，点「面板」重新展开。
 - 单个按键持续触摸（按下开始、松开结束），左摇杆为固定中心虚拟摇杆，右摇杆可切换为滑动视角或固定中心摇杆。
 - 多接触状态管理、摇杆死区、灵敏度、半径、扳机回差；离开前台、切换手柄、编辑、停用时取消已有触摸。
 - 按游戏 bundle 与应用的 Documents 容器保存配置，横竖屏分别保存。默认只配置 A，且游戏映射关闭；手柄必须回到中位才开始映射，避免切换状态时误触。
@@ -64,7 +65,7 @@
 - LiveContainer tweak guide: https://livecontainer.github.io/docs/guides/tweaks/
 - 应用进程内触摸方法研究参考： https://github.com/xuanxt/PTFakeTouch ， https://github.com/kif-framework/KIF ， https://github.com/WebKit/WebKit/blob/main/Tools/WebKitTestRunner/ios/HIDEventGenerator.mm 。此处是独立编写的实现，不打包这些项目的源码或二进制。
 
-## 构建产物
+## v0.1 历史构建产物
 
 - [成功的 GitHub Actions 构建](https://github.com/bixinwei/GamepadMapper/actions/runs/50602718485)
 - [GamepadMapper-arm64 ZIP（需登录 GitHub）](https://github.com/bixinwei/GamepadMapper/actions/runs/50602718485/artifacts/17355979956)

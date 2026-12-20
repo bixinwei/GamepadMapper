@@ -72,9 +72,34 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 @property(nonatomic) BOOL panelCollapsed;
 - (void)refresh;
 @end
+
+// Separate app-local overlay window. Transparent regions must not steal game touches.
+@interface GMOverlayWindow : UIWindow
+@property(nonatomic,weak) GMOverlay *mapperView;
+@end
+@implementation GMOverlayWindow
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    GMOverlay *v=self.mapperView;
+    if (self.hidden || self.alpha<.01 || !self.userInteractionEnabled || !v || v.hidden || v.alpha<.01) return nil;
+    // The overlay itself implements passthrough whenever editor/self-test is closed.
+    UIView *hit=[v hitTest:[self convertPoint:point toView:v] withEvent:event];
+    return hit;
+}
+@end
+@interface GMOverlayController : UIViewController
+@end
+@implementation GMOverlayController
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
+@end
+
 @interface GMMapper : NSObject
 @property(nonatomic,strong) GMTouchEngine *touch;
 @property(nonatomic,strong) GMOverlay *overlay;
+@property(nonatomic,strong) GMOverlayWindow *overlayWindow;
+@property(nonatomic,strong) NSTimer *topTimer;
+@property(nonatomic) NSUInteger topChecks;
+@property(nonatomic) NSUInteger topRepairs;
 @property(nonatomic,strong) CADisplayLink *clock;
 @property(nonatomic,weak) UIWindow *window;
 @property(nonatomic,strong) GCController *controller;
@@ -107,6 +132,12 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 - (void)resetProfile;
 - (void)flipRightMode;
 - (CGPoint)pointFor:(NSString *)key;
+- (CGPoint)markerPointFor:(NSString *)key;
+- (void)ensureTop;
+- (void)repairTopFor:(UIWindow *)game;
+- (void)attachTo:(UIWindow *)w;
+- (void)detachOverlay;
+- (UIWindow *)findWindow;
 - (void)marker:(NSString *)key moved:(CGPoint)p;
 - (void)toggleBinding:(NSString *)key;
 - (void)slidersChanged;
@@ -177,7 +208,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     NSArray *labels=@[_deadLabel,_sensitivityLabel,_radiusLabel],*sliders=@[_deadSlider,_sensitivitySlider,_radiusSlider];
     CGFloat cw=(panelW-24)/3;
     for (NSUInteger i=0;i<3;i++) { ((UIView *)labels[i]).frame=CGRectMake(8+i*(cw+4),71,cw,14); ((UIView *)sliders[i]).frame=CGRectMake(8+i*(cw+4),88,cw,30); }
-    for (NSString *k in _markers) { GMMarker *m=_markers[k]; CGFloat size=([k isEqual:@"LS"]||[k isEqual:@"RS"])?54:42; m.bounds=CGRectMake(0,0,size,size); m.center=[self.mapper pointFor:k]; m.layer.cornerRadius=size/2; }
+    for (NSString *k in _markers) { GMMarker *m=_markers[k]; CGFloat size=([k isEqual:@"LS"]||[k isEqual:@"RS"])?54:42; m.bounds=CGRectMake(0,0,size,size); m.center=[self.mapper markerPointFor:k]; m.layer.cornerRadius=size/2; }
     _testResult.frame=CGRectMake(safe.left+12,safe.top+16,w-safe.left-safe.right-24,100);
     CGFloat targetW=MIN(w-32,220); _testTarget.frame=CGRectMake((w-targetW)/2,(h-70)/2,targetW,70);
     _exitTest.frame=CGRectMake((w-120)/2,MAX(safe.top+126,h-safe.bottom-60),120,40);
@@ -214,31 +245,118 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     self.active=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
     self.clock=[CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)]; self.clock.preferredFramesPerSecond=60; [self.clock addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     self.clock.paused=!self.active;
-    NSLog(@"[GamepadMapper] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    // Timer is independent of the input poll and also runs without a connected gamepad.
+    self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
+    if (self.active) [self ensureTop];
+    NSLog(@"[GamepadMapper 0.2] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
-- (void)onInactive:(NSNotification *)n { self.active=NO; self.clock.paused=YES; [self clearInputs]; }
-- (void)onActive:(NSNotification *)n { self.active=YES; self.lastTick=0; self.clock.paused=NO; self.waitNeutral=YES; }
+- (void)onInactive:(NSNotification *)n { self.active=NO; self.clock.paused=YES; [self clearInputs]; self.overlayWindow.hidden=YES; }
+- (void)onActive:(NSNotification *)n { self.active=YES; self.lastTick=0; self.clock.paused=NO; self.waitNeutral=YES; [self ensureTop]; }
+- (void)onTopTimer:(NSTimer *)timer {
+    // Recover if a guest app missed the foreground notification, but never raise while backgrounded.
+    BOOL foreground=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+    if (foreground && !self.active) { self.active=YES; self.lastTick=0; self.clock.paused=NO; self.waitNeutral=YES; }
+    if (foreground && self.active) [self ensureTop];
+}
 - (void)clearInputs { [self.touch cancelAll]; [self.down removeAllObjects]; self.waitNeutral=YES; self.rightRestart=NO; self.testPressed=NO; }
-- (UIWindow *)findWindow {
-    UIApplication *app=UIApplication.sharedApplication; UIWindow *best=nil;
-    if (@available(iOS 13.0,*)) {
-        for (UIScene *scene in app.connectedScenes) {
-            if (![scene isKindOfClass:UIWindowScene.class] || scene.activationState!=UISceneActivationStateForegroundActive) continue;
-            for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-                if (w.hidden || w.alpha<.01 || w.windowLevel!=UIWindowLevelNormal || !w.rootViewController || CGRectIsEmpty(w.bounds)) continue;
-                if (w.isKeyWindow) return w;
-                if (!best || w.bounds.size.width*w.bounds.size.height>best.bounds.size.width*best.bounds.size.height) best=w;
-            }
-        }
+- (BOOL)isGameWindow:(UIWindow *)w {
+    if (!w || w==self.overlayWindow || [w isKindOfClass:GMOverlayWindow.class] || w.hidden || w.alpha<.01 || CGRectIsEmpty(w.bounds)) return NO;
+    // Don't attach to system text/keyboard windows, which may become key temporarily.
+    NSString *name=NSStringFromClass(w.class);
+    if ([name containsString:@"Keyboard"] || [name containsString:@"TextEffects"] || [name containsString:@"InputSet"]) return NO;
+    return w.bounds.size.width>=80 && w.bounds.size.height>=80;
+}
+- (NSArray<UIWindow *> *)candidateWindows {
+    UIApplication *app=UIApplication.sharedApplication;
+    NSMutableArray<UIWindow *> *windows=[NSMutableArray new];
+    for (UIScene *scene in app.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class] || (scene.activationState!=UISceneActivationStateForegroundActive && scene.activationState!=UISceneActivationStateForegroundInactive)) continue;
+        [windows addObjectsFromArray:((UIWindowScene *)scene).windows];
     }
-    if (!best) for (UIWindow *w in app.windows) if (!w.hidden && w.alpha>.01 && w.windowLevel==UIWindowLevelNormal && w.rootViewController && !CGRectIsEmpty(w.bounds)) { if (w.isKeyWindow) return w; if (!best) best=w; }
+    // Older/custom game windows and games that do not supply a root controller are supported too.
+    if (!windows.count) [windows addObjectsFromArray:app.windows];
+    return windows;
+}
+- (UIWindow *)findWindow {
+    UIWindow *best=nil; double bestScore=-1;
+    for (UIWindow *w in [self candidateWindows]) {
+        if (![self isGameWindow:w]) continue;
+        if (w.isKeyWindow && w.windowLevel<UIWindowLevelAlert) return w;
+        double area=w.bounds.size.width*w.bounds.size.height;
+        double score=area+(w==self.window?area*.05:0)+(w.rootViewController?area*.03:0);
+        if (w.windowLevel==UIWindowLevelNormal) score+=area*.10;
+        if (w.isKeyWindow) score+=area*.15;
+        if (score>bestScore) { bestScore=score; best=w; }
+    }
     return best;
 }
+- (void)detachOverlay {
+    self.overlayWindow.hidden=YES;
+    self.overlayWindow.mapperView=nil;
+    self.overlayWindow.rootViewController=nil;
+    self.overlayWindow=nil;
+    [self.overlay removeFromSuperview]; self.overlay=nil;
+}
 - (void)attachTo:(UIWindow *)w {
-    [self clearInputs]; [self save]; [self.overlay removeFromSuperview]; self.window=w; self.lastSize=w.bounds.size;
+    [self clearInputs]; [self save]; [self detachOverlay]; self.window=w; self.lastSize=w.bounds.size;
     self.orientation=GMOrientation(w); self.profile=self.profiles[self.orientation] ?: GMDefaults(); self.profiles[self.orientation]=self.profile;
     self.enabled=[self.profile[@"enabled"] boolValue] && !self.touch.failure;
-    self.overlay=[[GMOverlay alloc] initWithFrame:w.bounds]; self.overlay.mapper=self; [w addSubview:self.overlay]; [self.overlay refresh];
+    // Keep UI in the same scene as the game, but in its own window.
+    GMOverlayWindow *ow=w.windowScene ? [[GMOverlayWindow alloc] initWithWindowScene:w.windowScene] : [[GMOverlayWindow alloc] initWithFrame:w.frame];
+    if (w.windowScene) ow.frame=w.windowScene.coordinateSpace.bounds;
+    ow.backgroundColor=UIColor.clearColor; ow.opaque=NO; ow.userInteractionEnabled=YES;
+    ow.windowLevel=UIWindowLevelAlert+1;
+    self.overlayWindow=ow;
+    self.overlay=[[GMOverlay alloc] initWithFrame:ow.bounds]; self.overlay.mapper=self;
+    GMOverlayController *vc=[GMOverlayController new]; vc.view=self.overlay;
+    ow.rootViewController=vc; ow.mapperView=self.overlay;
+    // Do NOT call makeKeyAndVisible: that can steal the game's existing key window.
+    ow.hidden=NO;
+    [self.overlay refresh]; [self repairTopFor:w];
+}
+- (void)repairTopFor:(UIWindow *)game {
+    GMOverlayWindow *ow=self.overlayWindow;
+    if (!ow || !game || !self.active) return;
+    self.topChecks++;
+    BOOL repaired=NO;
+    CGFloat top=UIWindowLevelAlert;
+    NSArray<UIWindow *> *peers=game.windowScene ? game.windowScene.windows : UIApplication.sharedApplication.windows;
+    for (UIWindow *peer in peers) {
+        if (peer==ow || peer.hidden || peer.alpha<.01 || !isfinite(peer.windowLevel)) continue;
+        top=MAX(top,peer.windowLevel);
+    }
+    // Strictly above every visible peer within the game's application/scene.
+    // Don't repeatedly toggle hidden; a level assignment is sufficient, and preserves gestures.
+    if (!isfinite(ow.windowLevel) || ow.windowLevel<=top) {
+        CGFloat target=top+MAX(1.0,fabs(top)*0.000001);
+        if (isfinite(target) && target>top) { ow.windowLevel=target; repaired=YES; }
+    }
+    CGRect desired=game.windowScene ? game.windowScene.coordinateSpace.bounds : game.frame;
+    if (!CGRectIsEmpty(desired) && !CGRectEqualToRect(ow.frame,desired)) {
+        ow.frame=desired; [self.overlay setNeedsLayout]; repaired=YES;
+    }
+    if (ow.rootViewController.view!=self.overlay || ow.mapperView!=self.overlay) {
+        GMOverlayController *vc=[GMOverlayController new]; vc.view=self.overlay;
+        ow.rootViewController=vc; ow.mapperView=self.overlay; repaired=YES;
+    }
+    if (ow.hidden) { ow.hidden=NO; repaired=YES; }
+    if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
+    if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
+    if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 0.2] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+}
+- (void)ensureTop {
+    if (!self.active) return;
+    UIWindow *w=[self findWindow];
+    if (!w) {
+        if (self.overlayWindow) { [self clearInputs]; [self detachOverlay]; self.window=nil; }
+        return;
+    }
+    if (w!=self.window || !self.overlayWindow || self.overlayWindow.windowScene!=w.windowScene || ![self.orientation isEqual:GMOrientation(w)]) {
+        [self attachTo:w]; return;
+    }
+    [self repairTopFor:w];
 }
 - (void)save {
     if (!self.profilePath || !self.profile || !self.orientation) return;
@@ -247,10 +365,19 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (!data || ![data writeToFile:self.profilePath options:NSDataWritingAtomic error:&e]) { self.note=@"配置保存失败"; NSLog(@"[GamepadMapper] save: %@",e); }
 }
 - (CGPoint)pointFor:(NSString *)key { NSDictionary *b=self.profile[@"bindings"][key]; CGRect r=self.window.bounds; return GMClampPoint(CGPointMake(r.origin.x+[b[@"x"] doubleValue]*r.size.width,r.origin.y+[b[@"y"] doubleValue]*r.size.height),r); }
+- (CGPoint)markerPointFor:(NSString *)key {
+    CGPoint gamePoint=[self pointFor:key];
+    UIWindow *game=self.window; GMOverlayWindow *ow=self.overlayWindow;
+    if (!game || !ow) return gamePoint;
+    CGPoint overlayPoint=[game convertPoint:gamePoint toWindow:ow];
+    return [ow convertPoint:overlayPoint toView:self.overlay];
+}
 - (BOOL)bindingOn:(NSString *)key { return [self.profile[@"bindings"][key][@"on"] boolValue]; }
 - (void)marker:(NSString *)key moved:(CGPoint)p {
     if (!self.overlay.editing) return;
-    CGRect r=self.window.bounds; if (CGRectIsEmpty(r)) return;
+    CGRect r=self.window.bounds; if (CGRectIsEmpty(r) || !self.overlayWindow) return;
+    CGPoint overlayPoint=[self.overlay convertPoint:p toView:self.overlayWindow];
+    p=[self.overlayWindow convertPoint:overlayPoint toWindow:self.window];
     NSMutableDictionary *b=self.profile[@"bindings"][key]; b[@"x"]=@(gm_clamp((p.x-r.origin.x)/r.size.width,.02,.98)); b[@"y"]=@(gm_clamp((p.y-r.origin.y)/r.size.height,.02,.98)); b[@"on"]=@YES;
     [self.overlay refresh]; [self.overlay layoutIfNeeded];
 }
@@ -266,7 +393,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 0.1\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 0.2\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {
@@ -301,12 +428,13 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 - (void)tick:(CADisplayLink *)link {
     if (!self.active) return;
     CFTimeInterval now=link.timestamp; double dt=self.lastTick?gm_clamp(now-self.lastTick,0,.05):1.0/60.0; self.lastTick=now;
-    UIWindow *w=[self findWindow];
-    if (!w) { if (self.window) { [self clearInputs]; [self.overlay removeFromSuperview]; self.window=nil; } return; }
-    if (w!=self.window || ![self.orientation isEqual:GMOrientation(w)]) [self attachTo:w];
-    else if (!CGSizeEqualToSize(w.bounds.size,self.lastSize)) { [self clearInputs]; self.lastSize=w.bounds.size; self.overlay.frame=w.bounds; [self.overlay refresh]; }
-    if (self.overlay.superview!=w) [w addSubview:self.overlay];
-    if (w.subviews.lastObject!=self.overlay) [w bringSubviewToFront:self.overlay];
+    // Resolve the game window at input cadence, but stacking is independently checked every 3 seconds.
+    UIWindow *w=self.window;
+    if (![self isGameWindow:w] || !self.overlayWindow || self.overlayWindow.windowScene!=w.windowScene || ![self.orientation isEqual:GMOrientation(w)]) {
+        [self ensureTop]; w=self.window;
+    }
+    if (!w || !self.overlayWindow) return;
+    if (!CGSizeEqualToSize(w.bounds.size,self.lastSize)) { [self clearInputs]; self.lastSize=w.bounds.size; [self repairTopFor:w]; [self.overlay refresh]; }
     GCController *c=nil; for (GCController *candidate in GCController.controllers) if (candidate.extendedGamepad) { if (candidate==self.controller) { c=candidate; break; } if (!c) c=candidate; }
     if (c!=self.controller) { [self clearInputs]; self.controller=c; [self.overlay refresh]; }
     if (now-self.lastStatus>.4) { self.lastStatus=now; if (self.overlay.editing || self.overlay.testing) [self.overlay refresh]; }
@@ -318,7 +446,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (self.waitNeutral) { if ([buttons.allValues containsObject:@YES] || gm_stick_active(ls) || gm_stick_active(rs)) return; self.waitNeutral=NO; }
     if (self.overlay.testing) {
         BOOL pressed=p.buttonA.isPressed;
-        if (pressed && !self.testPressed) { CGPoint center=[self.overlay.testTarget convertPoint:CGPointMake(self.overlay.testTarget.bounds.size.width/2,self.overlay.testTarget.bounds.size.height/2) toView:w]; [self.touch begin:@"TEST" at:center inWindow:w]; }
+        if (pressed && !self.testPressed) { CGPoint center=[self.overlay.testTarget convertPoint:CGPointMake(self.overlay.testTarget.bounds.size.width/2,self.overlay.testTarget.bounds.size.height/2) toView:self.overlayWindow]; [self.touch begin:@"TEST" at:center inWindow:self.overlayWindow]; }
         if (!pressed && self.testPressed) [self.touch end:@"TEST"];
         self.testPressed=pressed; self.inTestDispatch=YES; [self.touch flush]; self.inTestDispatch=NO; return;
     }
