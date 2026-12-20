@@ -26,3 +26,10 @@ jobs:
           name: GamepadMapper-arm64
           path: dist/
           if-no-files-found: error
+  simulator-mapping-runtime:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Objective-C mapping integration with recording transport
+        run: bash tests/test_runtime.sh

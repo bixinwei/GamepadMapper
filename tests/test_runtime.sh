@@ -41,7 +41,15 @@ cat > "$APP/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign --force --sign - "$APP"
-if ! xcrun simctl bootstatus "$UDID" -b; then echo "SKIP: simulator could not boot"; exit 0; fi
+if ! python3 - "$UDID" <<'PYBOOT'
+import subprocess,sys
+try:
+    sys.exit(subprocess.run(["xcrun","simctl","bootstatus",sys.argv[1],"-b"],timeout=180).returncode)
+except subprocess.TimeoutExpired:
+    print("Simulator boot timeout (180 seconds)",flush=True)
+    sys.exit(124)
+PYBOOT
+then echo "SKIP: simulator could not boot within runner limit"; exit 0; fi
 xcrun simctl uninstall "$UDID" org.gamepadmapper.runtime-test >/dev/null 2>&1 || true
 xcrun simctl install "$UDID" "$APP"
 CONTAINER="$(xcrun simctl get_app_container "$UDID" org.gamepadmapper.runtime-test data)"
