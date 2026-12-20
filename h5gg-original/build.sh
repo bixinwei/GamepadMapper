@@ -30,6 +30,7 @@ fi
 set -e
 mv MemScan.unpatched.h MemScan.h
 python3 "$ROOT/h5gg-original/patch.py" "$SRC"
+node "$ROOT/h5gg-original/test_cursor.js" Index.html Index-en.html | tee "$OUT/caret-test.log"
 xcrun --sdk macosx clang++ -std=gnu++14 -fobjc-arc -fblocks -Wno-format -Wno-deprecated-register -Wno-deprecated-declarations -framework Foundation test_original.mm -o "$OUT/native-test"
 "$OUT/native-test" 2>&1 | tee "$OUT/native-test.log"
 grep -Fq 'PASS: original JJMemoryEngine;' "$OUT/native-test.log"
@@ -42,7 +43,7 @@ FLAGS=(-target arm64-apple-ios15.0 -isysroot "$SDK" -O2 -fvisibility=hidden -Wno
 "$CLANGXX" "${FLAGS[@]}" -std=gnu++14 -fobjc-arc -fblocks -Wno-deprecated-register -c Tweak.mm -o "$OUT/Tweak.o"
 "$CLANGXX" "${FLAGS[@]}" -std=gnu++14 -c ldid-master/ldid.cpp -o "$OUT/ldid.o"
 "$CLANG" "${FLAGS[@]}" -c ldid-master/lookup2.c -o "$OUT/lookup2.o"
-"$CLANGXX" "${FLAGS[@]}" -dynamiclib -Wl,-install_name,@rpath/H5GG.dylib -Wl,-current_version,7.9.1 -Wl,-compatibility_version,7.9 \
+"$CLANGXX" "${FLAGS[@]}" -dynamiclib -Wl,-install_name,@rpath/H5GG.dylib -Wl,-current_version,8.0 -Wl,-compatibility_version,7.9 \
  "$OUT/Tweak.o" "$OUT/ldid.o" "$OUT/lookup2.o" \
  -framework UIKit -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -framework JavaScriptCore -framework SystemConfiguration -framework Security -framework WebKit \
  -o "$OUT/H5GG.dylib"

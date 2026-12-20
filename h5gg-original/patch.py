@@ -164,3 +164,149 @@ s=s[:a]+'''void SetGlobalView(char* dylib, UInt64 GVDataOffset) {
 }
 ''' +s[b:]
 p.write_text(s)
+
+# v8.0: keep the working scan strategy, add counters and fix stale out-of-range
+# candidate groups during a refinement if the caller changes the address range.
+p=root/'MemScan.h'
+replace(p,'class JJMemoryEngine\n{','''#define H5GG_LC_DIAGNOSTICS 1
+struct LCSearchDiagnostics {
+    const char* mode="none";
+    uint64_t before=0,readable=0,unreadable=0,outside=0,matched=0;
+    uint64_t scannedBytes=0,skippedBytes=0;
+};
+class JJMemoryEngine
+{
+    LCSearchDiagnostics lcDiagnostics;''')
+replace(p,'''                if(!covered) covered=std::min(page,end-cursor);
+                cursor+=covered;''','''                bool didRead=covered!=0;
+                if(!covered) covered=std::min(page,end-cursor);
+                uint64_t lo=std::max(cursor,range.start),hi=std::min(cursor+covered,range.end);
+                if(hi>lo) {
+                    if(didRead) lcDiagnostics.scannedBytes+=hi-lo;
+                    else lcDiagnostics.skippedBytes+=hi-lo;
+                }
+                cursor+=covered;''')
+replace(p,'''            if((region->region_base+region->region_size)<range.start || region->region_base>range.end)
+                continue;''','''            if((region->region_base+region->region_size)<=range.start || region->region_base>=range.end) {
+                lcDiagnostics.outside+=region->slides.size();
+                delete region;
+                this->result->regions[i]=NULL;
+                continue;
+            }''')
+replace(p,'''                uint8_t fallback[8]={0};
+                bool inMap''','''                if(address<range.start || address>=range.end){lcDiagnostics.outside++;continue;}
+                alignas(8) uint8_t fallback[8]={0};
+                bool inMap''')
+replace(p,'''                if(!inMap && !readMemory(fallback,address,len)) continue;''','''                if(!inMap && !readMemory(fallback,address,len)){lcDiagnostics.unreadable++;continue;}
+                lcDiagnostics.readable++;''')
+replace(p,'''    void JJScanMemory(AddrRange range, void* target, int type)
+    {
+        if(type<=0 || type>=JJ_Search_Type_Max) return;
+        
+        this->lastNumberType = type;''','''    const LCSearchDiagnostics& GetLCDiagnostics() const {return lcDiagnostics;}
+    void JJScanMemory(AddrRange range, void* target, int type)
+    {
+        if(type<=0 || type>=JJ_Search_Type_Max) return;
+        lcDiagnostics=LCSearchDiagnostics{};
+        lcDiagnostics.mode=this->firstScanDone?"refine":"fresh";
+        lcDiagnostics.before=this->result->count;
+        this->lastNumberType = type;''')
+replace(p,'''            this->firstScanDone = true;
+        }
+    }
+
+    void JJNearBySearch''','''            this->firstScanDone = true;
+        }
+        lcDiagnostics.matched=this->result->count;
+    }
+
+    void JJNearBySearch''')
+replace(p,'''    void JJNearBySearch(size_t range, void *target, int type)
+    {
+        if(type<=0 || type>=JJ_Search_Type_Max) return;''','''    void JJNearBySearch(size_t range, void *target, int type)
+    {
+        if(type<=0 || type>=JJ_Search_Type_Max) return;
+        lcDiagnostics=LCSearchDiagnostics{};
+        lcDiagnostics.mode="nearby";''')
+
+p=root/'h5gg.h'
+replace(p,'-(NSString*)selfTest;','-(NSString*)selfTest;\n-(NSDictionary*)getSearchDiagnostics;')
+replace(p,'-(NSString*)selfTest {return LCOriginalSelfTest();}','''-(NSString*)selfTest {return LCOriginalSelfTest();}
+-(NSDictionary*)getSearchDiagnostics {
+    const auto& d=self.engine->GetLCDiagnostics();
+    return @{@"mode":[NSString stringWithUTF8String:d.mode],@"before":@(d.before),
+        @"readable":@(d.readable),@"unreadable":@(d.unreadable),@"outside":@(d.outside),
+        @"matched":@(d.matched),@"scannedBytes":@(d.scannedBytes),@"skippedBytes":@(d.skippedBytes)};
+}''')
+replace(p,'''    self.firstSearchDone = TRUE;
+    self.lastSearchType = type;''','''    self.firstSearchDone = TRUE;
+    self.lastSearchType = type;
+    NSDictionary* diagnostics=[self getSearchDiagnostics];
+    NSLog(@"[H5GG-LC 8.0] search diagnostics: %@",diagnostics);
+    NSString* path=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/H5GG-SearchDiagnostics.txt"];
+    [[diagnostics description] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];''')
+
+# Keep original popup layout. Text input plus inputmode preserves the keyboard
+# hint without the original type=number -> type=text reset of the caret.
+for fn in ('Index.html','Index-en.html'):
+    p=root/fn
+    replace(p,'''    $("#datavalue").focus(function(){
+        var input = $(this);
+        input.attr("type","number");
+        setTimeout(function(){
+            input.attr("type","text");
+        }, 500);
+    });''','''    $("#datavalue").focus(function(){
+        moveValueCaretToEnd(this);
+    });''')
+    replace(p,'//弹出搜索或修改窗口\nfunction showPopView','''// Position only at the start of an edit; subsequent taps can reposition freely.
+function moveValueCaretToEnd(input)
+{
+    if (!input) return;
+    var value = input.value;
+    var end = value.length;
+    try { input.setSelectionRange(end, end); } catch(e) {}
+    // Some iOS WebKit versions restore the caret at the end of the focus event.
+    setTimeout(function(){
+        if(document.activeElement===input && input.value===value &&
+           input.selectionStart===0 && input.selectionEnd===0) {
+            try { input.setSelectionRange(end, end); } catch(e) {}
+        }
+    }, 0);
+}
+function focusDataValueEnd()
+{
+    var input=document.getElementById("datavalue");
+    if(!input) return;
+    input.focus();
+    moveValueCaretToEnd(input);
+}
+
+//弹出搜索或修改窗口
+function showPopView''')
+    replace(p,'''    if(value) {
+        $("input#datavalue").val(value);
+    }
+    
+    $("input#datavalue").focus();''','''    if(value !== undefined && value !== null) {
+        $("input#datavalue").val(value);
+    }
+    
+    focusDataValueEnd();''')
+    replace(p,'        $("input#datavalue").focus();','        focusDataValueEnd();')
+    replace(p,'<input type="text" id="datavalue"','<input type="text" inputmode="decimal" id="datavalue"')
+    replace(p,'$("#version").text(h5gg_internel_version);','$("#version").text(Number(h5gg_internel_version).toFixed(1));')
+    prefix='共找到"+count+"条结果' if fn=='Index.html' else 'Results Count: "+count'
+    original='    $("#results_count").text("共找到"+count+"条结果");' if fn=='Index.html' else '    $("#results_count").text("Results Count: "+count);'
+    msg='''"（旧址 "+d.before+"，可读 "+d.readable+"，失效 "+d.unreadable+"，范围外 "+d.outside+"）"''' if fn=='Index.html' else '''" (old "+d.before+", read "+d.readable+", failed "+d.unreadable+", outside "+d.outside+")"'''
+    freshMsg='''"（有 "+Math.ceil(d.skippedBytes/1024)+" KB 内存读取失败）"''' if fn=='Index.html' else '''" ("+Math.ceil(d.skippedBytes/1024)+" KB unreadable)"'''
+    replace(p,original,original+'''
+    if(count===0 && typeof h5gg.getSearchDiagnostics==="function") {
+        var d=h5gg.getSearchDiagnostics();
+        if(d && d.mode==="refine" && d.before>0)
+            $("#results_count").append(document.createTextNode('''+msg+'''));
+        else if(d && d.mode==="fresh" && d.skippedBytes>0)
+            $("#results_count").append(document.createTextNode('''+freshMsg+'''));
+    }''')
+
+replace(root/'version.h','#define H5GG_VERSION 7.9','#define H5GG_VERSION 8.0')

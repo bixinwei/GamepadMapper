@@ -6,3 +6,9 @@ Source: H5GG/H5GG at b47b56676c89124362bd11aa3aaf95b02c07ca22 (MIT; bundled ldid
 - Same-process only; writes only to ordinary writable non-executable memory. No cross-process target or permission escalation.
 - Automatic real in-process memory self-test when the original h5ggEngine creates its instance; report in Documents/H5GG-SelfTest.txt and available via h5gg.selfTest(). Native macOS jobs run the same actual engine on real mapped memory, test 100→125 refresh/refine and verify write/readback, including addresses on both sides of an unreadable guard page. A second test begins within a region: an earlier match outside the requested start address must not suppress valid subsequent matches. macOS tests are not an iOS device test.
 - Unmodified upstream binary/source and patch are available in GitHub. To rebuild, check out upstream at the pinned commit as upstream/, then run h5gg-original/build.sh on macOS with Xcode. Runtime compatibility with iOS 27 and a particular guest engine needs device testing.
+
+
+## v8.0 (custom LiveContainer build; not an official upstream release)
+- Preserve original popup layout and interfaces. Text input with decimal keyboard hint avoids the original number→text type change resetting the caret; open and type-select place the caret at the end. Version label and numeric API version 8.0.
+- If refinement returns zero, show how many old candidates were readable, invalid, or excluded by the requested range. Do not silently replace results with a fresh search. Latest diagnostics also saved to H5GG-SearchDiagnostics.txt; read-only, unmapped, encoded, relocated or different-width values can still be absent.
+- Native Mach self-test adds real address relocation, inaccessible old page, and narrowed range tests. Fix stale out-of-range candidate groups while keeping aligned original scan. A JS test checks initial caret placement and stale timers; actual iOS keyboard behavior still requires device verification.
