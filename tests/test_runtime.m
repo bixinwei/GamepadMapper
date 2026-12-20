@@ -4,7 +4,7 @@
 #import "../src/GamepadMapper.m"
 #include <stdlib.h>
 
-static void check(BOOL ok, NSString *reason) {
+static void GMAssertTest(BOOL ok, NSString *reason) {
     if(!ok) @throw [NSException exceptionWithName:@"GMTestFailure" reason:reason userInfo:nil];
 }
 @interface GMRecordingEngine : GMTouchEngine
@@ -23,16 +23,16 @@ static void check(BOOL ok, NSString *reason) {
 - (NSUInteger)sentFrames { return self.batches; }
 - (BOOL)has:(NSString *)key { return self.records[key]!=nil; }
 - (BOOL)begin:(NSString *)key at:(CGPoint)p inWindow:(UIWindow *)w {
-    check(!self.records[key],@"duplicate contact identity");
+    GMAssertTest(!self.records[key],@"duplicate contact identity");
     if(self.missLS&&[key isEqual:@"LS"]) { self.missLS=NO; return NO; }
     if(self.paced&&[key isEqual:@"RS"]&&self.lastRSEndFrame)
-        check(self.frame>self.lastRSEndFrame,@"paced right contact re-began in same frame");
+        GMAssertTest(self.frame>self.lastRSEndFrame,@"paced right contact re-began in same frame");
     self.records[key]=[@{@"phase":@"began",@"point":[NSValue valueWithCGPoint:p],@"emitted":@NO} mutableCopy];
     self.begins++;self.dirtyMock=YES;return YES;
 }
 - (BOOL)move:(NSString *)key at:(CGPoint)p force:(BOOL)force {
-    NSMutableDictionary *c=self.records[key];check(c!=nil,@"move without contact");
-    check([c[@"emitted"] boolValue]&&![c[@"phase"] isEqual:@"ended"],@"move before began dispatch or after end");
+    NSMutableDictionary *c=self.records[key];GMAssertTest(c!=nil,@"move without contact");
+    GMAssertTest([c[@"emitted"] boolValue]&&![c[@"phase"] isEqual:@"ended"],@"move before began dispatch or after end");
     CGPoint old=[c[@"point"] CGPointValue];
     if(!force&&hypot(old.x-p.x,old.y-p.y)<.25) return NO;
     c[@"phase"]=@"moved";c[@"point"]=[NSValue valueWithCGPoint:p];self.moves++;self.dirtyMock=YES;return YES;
@@ -70,25 +70,25 @@ static NSString *test(UIWindow *w) {
     // Existing held button plus two joystick starts: one initial Began transport batch.
     [e begin:@"RT" at:CGPointMake(100,100) inWindow:w];
     step(m,e,left,right,1./60);
-    check(e.firstBatchCount==3,@"three simultaneous contacts not batched");
-    check(e.moves==0,@"compat start should not move in the first frame");
+    GMAssertTest(e.firstBatchCount==3,@"three simultaneous contacts not batched");
+    GMAssertTest(e.moves==0,@"compat start should not move in the first frame");
     step(m,e,left,right,1./60);
-    check(e.moves>=2&&e.activeCount==3,@"two stick moves and held button missing");
-    check(m.leftStarts==1,@"LS unexpected restart");
+    GMAssertTest(e.moves>=2&&e.activeCount==3,@"two stick moves and held button missing");
+    GMAssertTest(m.leftStarts==1,@"LS unexpected restart");
     // Continuous camera through many rollovers; held LS and button never restart.
     for(int i=0;i<3600;i++)step(m,e,left,right,1./60);
-    check(m.rightRollovers>2&&m.leftStarts==1&&[e has:@"RT"]&&[e has:@"LS"],@"rollover interrupted independent contact");
+    GMAssertTest(m.rightRollovers>2&&m.leftStarts==1&&[e has:@"RT"]&&[e has:@"LS"],@"rollover interrupted independent contact");
     step(m,e,neutral,neutral,1./60);
-    check(e.activeCount==1&&[e has:@"RT"],@"neutral did not release both sticks independently");
+    GMAssertTest(e.activeCount==1&&[e has:@"RT"],@"neutral did not release both sticks independently");
     // Drop/retry first LS touch; don't require returning to neutral.
-    e.missLS=YES;step(m,e,left,neutral,1./60);check(![e has:@"LS"],@"transient miss not injected");
-    step(m,e,left,neutral,1./60);check([e has:@"LS"]&&m.leftBeginMisses==1,@"transient miss not retried");
-    [m clearInputs];check(e.activeCount==0,@"cancel left contacts alive");
+    e.missLS=YES;step(m,e,left,neutral,1./60);GMAssertTest(![e has:@"LS"],@"transient miss not injected");
+    step(m,e,left,neutral,1./60);GMAssertTest([e has:@"LS"]&&m.leftBeginMisses==1,@"transient miss not retried");
+    [m clearInputs];GMAssertTest(e.activeCount==0,@"cancel left contacts alive");
     // Frame-paced camera rollover exposes end in one tick and begin on a later tick.
     e=[GMRecordingEngine new];e.paced=YES;m.touch=e;m.profile[@"rightPaced"]=@YES;m.profile[@"rightWarm"]=@YES;
     for(int i=0;i<2400;i++)step(m,e,left,right,1./120);
-    check(m.rightPacedRollovers>2&&[e has:@"LS"],@"paced continuous camera failed");
-    step(m,e,neutral,neutral,1./120);check(!e.activeCount,@"paced release leaked a touch");
+    GMAssertTest(m.rightPacedRollovers>2&&[e has:@"LS"],@"paced continuous camera failed");
+    step(m,e,neutral,neutral,1./120);GMAssertTest(!e.activeCount,@"paced release leaked a touch");
     return @"PASS: iOS simulator GMMapper with recording transport: three simultaneous contacts, delayed start, 60s sustained camera and independent LS/RT, transient LS retry, neutral/cancel, 20s paced rollover ordering";
 }
 

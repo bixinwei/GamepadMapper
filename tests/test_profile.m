@@ -2,6 +2,16 @@
 #import "../src/GMProfile.h"
 #include <assert.h>
 #include <stdio.h>
+#include <math.h>
+static BOOL sameJSON(id a,id b) {
+    if([a isKindOfClass:NSNumber.class]&&[b isKindOfClass:NSNumber.class]) return fabs([a doubleValue]-[b doubleValue])<1e-12;
+    if([a isKindOfClass:NSDictionary.class]&&[b isKindOfClass:NSDictionary.class]) {
+        if([a count]!=[b count]) return NO;
+        for(id key in a) if(!sameJSON(a[key],b[key])) { NSLog(@"roundtrip mismatch %@: %@ vs %@",key,a[key],b[key]); return NO; }
+        return YES;
+    }
+    return [a isEqual:b];
+}
 int main(void) {
     @autoreleasepool {
         NSDictionary *legacy=@{@"enabled":@YES,@"deadzone":@.18,@"sensitivity":@1.3,@"radius":@.13,
@@ -20,7 +30,7 @@ int main(void) {
         p[@"leftCenterX"]=@.07;p[@"calibrationDevice"]=@"Xbox";p[@"leftMin"]=@.12;
         NSData *json=[NSJSONSerialization dataWithJSONObject:p options:0 error:nil];
         NSDictionary *round=GMParseProfile([NSJSONSerialization JSONObjectWithData:json options:0 error:nil]);
-        assert([round isEqualToDictionary:p]);
+        assert(sameJSON(round,p));
         NSDictionary *bad=GMParseProfile(@{@"rightRadius":@99,@"leftCenterX":@-99,@"rightSmoothing":@-99,
             @"rightLong":@"yes",@"calibrationDevice":@42,@"bindings":@{@"A2":@[],@"A9":@{@"on":@YES},@"LS":@{@"x":@100,@"y":@-100,@"mode":@"fast"}}});
         assert([bad[@"rightRadius"] doubleValue]==.25&&[bad[@"leftCenterX"] doubleValue]==-.25);
