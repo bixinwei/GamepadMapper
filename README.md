@@ -1,6 +1,6 @@
 # GamepadMapper 0.1 · LiveContainer 手柄触摸映射（实验原型）
 
-目标：为通过 LiveContainer 运行、不原生支持手柄的 iOS 游戏提供按键和摇杆到应用内触摸的映射。无需越狱、设计不依赖 JIT、Substrate 或 ElleKit hook。**当前交付的是源码及构建工程，不是可安装 dylib；没有在 iOS 27.0.1 真机验证。**
+目标：为通过 LiveContainer 运行、不原生支持手柄的 iOS 游戏提供按键和摇杆到应用内触摸的映射。无需越狱、设计不依赖 JIT、Substrate 或 ElleKit hook。**GitHub Actions 已完成 iPhoneOS ARM64 编译，产物可在下方构建记录下载；没有在 iOS 27.0.1 真机验证。**
 
 ## 第一版的功能
 
@@ -15,7 +15,7 @@
 
 从 macOS 终端运行 `bash test.sh` 和 `bash build.sh`。成功后在 `dist/` 生成 `GamepadMapper.dylib`、Mach-O 检查信息及 SHA256。目标为 **arm64 真机**，不是模拟器，最低部署目标 iOS 15.0（仅构建设置，不是实测兼容范围）。
 
-`.github/workflows/build.yml` 是一个独立的 macOS GitHub Actions 构建流程，包含核心测试、编译和产物上传步骤；没有在本次任务中实际执行，不需要将任何密码写在里面。若在有 macOS runner 的仓库执行，工作流产物名为 `GamepadMapper-arm64`。
+`.github/workflows/build.yml` 是一个独立的 macOS GitHub Actions 构建流程，包含核心测试、编译和产物上传步骤；构建已在 GitHub Actions 实际成功执行，不需要将任何密码写在里面。若在有 macOS runner 的仓库执行，工作流产物名为 `GamepadMapper-arm64`。
 
 ## 编译成功后，在 LiveContainer 内使用
 
@@ -56,10 +56,16 @@
 - `sendEvent:` 被调用不代表系统实际接受触摸；使用自检计数及游戏动作判断。当前不保证 Unity、自研引擎、旧 OpenGL 或其他输入栈兼容。
 - 不保证实体手指与合成触摸同时使用；应分开测试。60Hz 轮询可能漏掉极短按键输入。右摇杆的连续短滑动会周期性抬起，部分游戏的视角操作可能需要调整。
 - 只选择一个系统扩展手柄；不包含键盘/鼠标映射，不存在自动识别游戏 HUD 的功能。
-- 没有通过当前云端完整编译：此次环境为 Linux x86_64，没有 Xcode/SDK/clang 命令，下载工具链的网络请求也未成功。请看 `VALIDATION.md`，不要将源码 ZIP 重命名成 dylib。
+- 已通过 GitHub macOS runner 完成编译（非 Linux 交叉构建）。当前没有连接真实 iPhone，需真机验证。参见 `VALIDATION.md`。
 
 ## 技术参考
 
 - Apple Game Controller API: https://developer.apple.com/documentation/gamecontroller/gcextendedgamepad
 - LiveContainer tweak guide: https://livecontainer.github.io/docs/guides/tweaks/
 - 应用进程内触摸方法研究参考： https://github.com/xuanxt/PTFakeTouch ， https://github.com/kif-framework/KIF ， https://github.com/WebKit/WebKit/blob/main/Tools/WebKitTestRunner/ios/HIDEventGenerator.mm 。此处是独立编写的实现，不打包这些项目的源码或二进制。
+
+## 构建产物
+
+- [成功的 GitHub Actions 构建](https://github.com/bixinwei/GamepadMapper/actions/runs/50602718485)
+- [GamepadMapper-arm64 ZIP（需登录 GitHub）](https://github.com/bixinwei/GamepadMapper/actions/runs/50602718485/artifacts/17355979956)
+- ZIP 根目录的 `GamepadMapper.dylib` 是 iPhoneOS arm64 动态库。SHA256: `64581b03e561e73a5116bd2c9655b4eba5962a17b086a7f842ce854a3e94f58b`。

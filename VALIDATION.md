@@ -9,9 +9,11 @@
 | C 核心 AddressSanitizer（容器限制，关闭泄漏扫描） | PASS |
 | Objective-C 语法/类型的有限静态检查 | libclang 19，arm64-apple-ios15.0；自编写的最小 SDK 声明；0 个 error；不代表 Apple SDK 编译通过 |
 | Bash 构建与测试脚本语法 | PASS |
-| iPhoneOS SDK 实际构建 | BLOCKED：没有 Xcode/xcrun/真实 SDK，编译脚本已尝试，未生成 dylib |
+| iPhoneOS SDK 实际构建 | PASS：GitHub Actions macOS 编译、ad-hoc 签名与上传均成功 |
 | LiveContainer 注入 | NOT RUN |
 | iOS 27.0.1 真机 A -> UIKit 触摸 | NOT RUN |
 | 真实游戏多点触摸 | NOT RUN |
 
-没有虚构可安装二进制，没有宣称当前版本在目标设备上可运行。下一步是执行真实 iPhoneOS arm64 构建，并以 A 键自检为第一项验收测试。
+已提取 ZIP 根目录的真实 Mach-O 64-bit ARM64 MH_DYLIB，确认 iPhoneOS 平台、iOS 15.0 最低部署版本、178032 字节、签名命令和 SHA256 校验一致。下一步是将 dylib 导入用户的 LiveContainer，在 iOS 27.0.1 真机执行 A 键自检。
+
+构建记录：https://github.com/bixinwei/GamepadMapper/actions/runs/50602718485
