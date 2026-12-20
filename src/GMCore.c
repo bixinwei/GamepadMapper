@@ -19,6 +19,16 @@ GMPoint gm_offset(GMPoint center, GMPoint delta, double radius) {
 }
 bool gm_trigger_pressed(double value, bool wasPressed) { return isfinite(value) && value >= (wasPressed ? 0.25 : 0.35); }
 bool gm_stick_active(GMPoint p) { return hypot(p.x,p.y) > 0.001; }
+GMStickSample gm_stick_sample(double x, double y, double d, double sensitivity, bool wasActive) {
+    if (!isfinite(x) || !isfinite(y)) return (GMStickSample){{0,0},false};
+    d=gm_clamp(d,0.0,0.95);
+    double r=hypot(x,y);
+    bool active=r>(wasActive?d*0.65:d);
+    return (GMStickSample){gm_stick(x,y,d,sensitivity),active};
+}
+bool gm_stick_keepalive_due(double now, double lastMove) {
+    return isfinite(now) && (lastMove<=0 || !isfinite(lastMove) || now<lastMove || now-lastMove>=0.075);
+}
 
 
 // Compute a long, rectangular camera region around the user-selected anchor.

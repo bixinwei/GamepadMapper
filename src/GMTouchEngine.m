@@ -86,12 +86,13 @@ static BOOL ResolveHID(void) {
         self.contacts[key]=c; self.dirty=YES; return YES;
     } @catch (NSException *e) { [self fail:[NSString stringWithFormat:@"创建触摸失败：%@",e.reason ?: e.name]]; return NO; }
 }
-- (void)move:(NSString *)key at:(CGPoint)p {
+- (void)move:(NSString *)key at:(CGPoint)p { [self move:key at:p force:NO]; }
+- (BOOL)move:(NSString *)key at:(CGPoint)p force:(BOOL)force {
     GMContact *c=self.contacts[key];
-    if (!c || c.phase==UITouchPhaseEnded || c.phase==UITouchPhaseCancelled || !isfinite(p.x) || !isfinite(p.y)) return;
+    if (!c || c.phase==UITouchPhaseEnded || c.phase==UITouchPhaseCancelled || !isfinite(p.x) || !isfinite(p.y)) return NO;
     // Began must be sent at the original position before the first move.
-    if (!c.emitted || hypot(c.point.x-p.x,c.point.y-p.y)<0.25) return;
-    c.point=p; c.phase=UITouchPhaseMoved; self.dirty=YES;
+    if (!c.emitted || (!force && hypot(c.point.x-p.x,c.point.y-p.y)<0.25)) return NO;
+    c.point=p; c.phase=UITouchPhaseMoved; self.dirty=YES; return YES;
 }
 - (void)end:(NSString *)key {
     GMContact *c=self.contacts[key]; if (!c) return;

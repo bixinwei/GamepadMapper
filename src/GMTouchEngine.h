@@ -7,6 +7,8 @@ NS_ASSUME_NONNULL_BEGIN
 // All points are in the target UIWindow's coordinate system, all calls on main thread.
 - (BOOL)begin:(NSString *)key at:(CGPoint)p inWindow:(UIWindow *)window;
 - (void)move:(NSString *)key at:(CGPoint)p;
+// force emits a moved event even at an unchanged location; never invents movement.
+- (BOOL)move:(NSString *)key at:(CGPoint)p force:(BOOL)force;
 - (void)end:(NSString *)key;
 - (BOOL)has:(NSString *)key;
 - (BOOL)flush;

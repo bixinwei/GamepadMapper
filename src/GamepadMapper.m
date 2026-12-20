@@ -169,6 +169,11 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 @property(nonatomic) BOOL inTestDispatch;
 @property(nonatomic) CGPoint rightPoint;
 @property(nonatomic) NSUInteger rightRollovers;
+@property(nonatomic) CFTimeInterval leftLastMove;
+@property(nonatomic) NSUInteger leftStarts;
+@property(nonatomic) NSUInteger leftEnds;
+@property(nonatomic) NSUInteger leftKeepalives;
+@property(nonatomic) NSUInteger leftBeginMisses;
 @property(nonatomic) CFTimeInterval lastTick;
 @property(nonatomic) CFTimeInterval lastStatus;
 @property(nonatomic) CGSize lastSize;
@@ -371,7 +376,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
     if (self.active) [self ensureTop];
-    NSLog(@"[GamepadMapper 0.8] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"[GamepadMapper 0.9] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
 - (void)onInactive:(NSNotification *)n { self.active=NO; self.clock.paused=YES; [self clearInputs]; [self disableTouchRepair]; self.overlayWindow.hidden=YES; }
 - (void)onActive:(NSNotification *)n { self.active=YES; self.lastTick=0; self.clock.paused=NO; self.waitNeutral=YES; [self ensureTop]; }
@@ -384,7 +389,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     }
     if (foreground && self.active) [self ensureTop];
 }
-- (void)clearInputs { [self.touch cancelAll]; [self.down removeAllObjects]; [self.tapDeadlines removeAllObjects]; self.waitNeutral=YES; self.rightPoint=CGPointZero; self.testPressed=NO; }
+- (void)clearInputs { [self.touch cancelAll]; [self.down removeAllObjects]; [self.tapDeadlines removeAllObjects]; self.waitNeutral=YES; self.rightPoint=CGPointZero; self.leftLastMove=0; self.testPressed=NO; }
 - (BOOL)isGameWindow:(UIWindow *)w {
     if (!w || w==self.overlayWindow || [w isKindOfClass:GMOverlayWindow.class] || w.hidden || w.alpha<.01 || CGRectIsEmpty(w.bounds)) return NO;
     // Don't attach to system text/keyboard windows, which may become key temporarily.
@@ -470,7 +475,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
     if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
     if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
-    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 0.8] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 0.9] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
 }
 - (void)ensureTop {
     if (!self.active || self.filePicker) return;
@@ -648,7 +653,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 0.8\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 0.9\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {
@@ -663,6 +668,33 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (@available(iOS 13.0,*)) { menu=p.buttonMenu.isPressed; l3=p.leftThumbstickButton.isPressed; r3=p.rightThumbstickButton.isPressed; }
     if (@available(iOS 13.0,*)) view=p.buttonOptions.isPressed;
     return @{@"A":@(p.buttonA.isPressed),@"B":@(p.buttonB.isPressed),@"X":@(p.buttonX.isPressed),@"Y":@(p.buttonY.isPressed),@"LB":@(p.leftShoulder.isPressed),@"RB":@(p.rightShoulder.isPressed),@"LT":@(lt),@"RT":@(rt),@"↑":@(p.dpad.up.isPressed),@"↓":@(p.dpad.down.isPressed),@"←":@(p.dpad.left.isPressed),@"→":@(p.dpad.right.isPressed),@"L3":@(l3),@"R3":@(r3),@"Menu":@(menu),@"View":@(view)};
+}
+- (void)handleLeftStick:(GMStickSample)sample now:(CFTimeInterval)now {
+    NSString *key=@"LS";
+    if (![self bindingOn:key] || !sample.active) {
+        if ([self.touch has:key]) { [self.touch end:key]; self.leftEnds++; }
+        self.leftLastMove=0;
+        return;
+    }
+    CGPoint center=[self pointFor:key];
+    CGRect bounds=self.window.bounds;
+    if (![self.touch has:key]) {
+        // Always begin at the configured center. Retry transient hit-test or slot failures.
+        if ([self.touch begin:key at:center inWindow:self.window]) self.leftStarts++;
+        else self.leftBeginMisses++;
+        self.leftLastMove=0;
+        return;
+    }
+    double radius=MIN(bounds.size.width,bounds.size.height)*[self.profile[@"radius"] doubleValue];
+    GMPoint o=gm_offset((GMPoint){center.x,center.y},sample.vector,radius);
+    CGPoint target=GMClampPoint(CGPointMake(o.x,o.y),bounds);
+    CFTimeInterval prior=self.leftLastMove;
+    BOOL force=gm_stick_keepalive_due(now,prior);
+    // Refresh a held contact without releasing it, changing its identity, or adding jitter.
+    if ([self.touch move:key at:target force:force]) {
+        self.leftLastMove=now;
+        if (force && prior>0) self.leftKeepalives++;
+    }
 }
 - (void)handleStick:(NSString *)key vector:(GMPoint)v dt:(double)dt {
     if (![self bindingOn:key] || !gm_stick_active(v)) { [self.touch end:key]; return; }
@@ -739,8 +771,9 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     GCExtendedGamepad *p=c.extendedGamepad;
     if (!p) return;
     NSDictionary *buttons=[self buttons:p]; double deadzone=[self.profile[@"deadzone"] doubleValue],sensitivity=[self.profile[@"sensitivity"] doubleValue];
-    GMPoint ls=gm_stick(p.leftThumbstick.xAxis.value,p.leftThumbstick.yAxis.value,deadzone,sensitivity),rs=gm_stick(p.rightThumbstick.xAxis.value,p.rightThumbstick.yAxis.value,deadzone,sensitivity);
-    if (self.waitNeutral) { if ([buttons.allValues containsObject:@YES] || gm_stick_active(ls) || gm_stick_active(rs)) return; self.waitNeutral=NO; }
+    GMStickSample ls=gm_stick_sample(p.leftThumbstick.xAxis.value,p.leftThumbstick.yAxis.value,deadzone,sensitivity,[self.touch has:@"LS"]);
+    GMPoint rs=gm_stick(p.rightThumbstick.xAxis.value,p.rightThumbstick.yAxis.value,deadzone,sensitivity);
+    if (self.waitNeutral) { if ([buttons.allValues containsObject:@YES] || ls.active || gm_stick_active(rs)) return; self.waitNeutral=NO; }
     [self expireTaps:now];
     if (self.overlay.testing) {
         BOOL pressed=p.buttonA.isPressed;
@@ -760,7 +793,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
             else if (!pressed && [mode isEqual:@"hold"]) [self.touch end:marker];
         }
     }
-    [self handleStick:@"LS" vector:ls dt:dt]; [self handleStick:@"RS" vector:rs dt:dt];
+    [self handleLeftStick:ls now:now]; [self handleStick:@"RS" vector:rs dt:dt];
     if (![self.touch flush]) { self.enabled=NO; self.profile[@"enabled"]=@NO; [self save]; [self writeDiagnostic]; [self.overlay refresh]; }
 }
 @end

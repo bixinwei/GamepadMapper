@@ -12,6 +12,10 @@ GMPoint gm_stick(double x, double y, double deadzone, double sensitivity);
 GMPoint gm_offset(GMPoint center, GMPoint delta, double radius);
 bool gm_trigger_pressed(double value, bool wasPressed);
 bool gm_stick_active(GMPoint p);
+typedef struct { GMPoint vector; bool active; } GMStickSample;
+// Preserve a held joystick contact across small changes near the deadzone.
+GMStickSample gm_stick_sample(double x, double y, double deadzone, double sensitivity, bool wasActive);
+bool gm_stick_keepalive_due(double now, double lastMove);
 // With expire-before-start ordering, a fast tap expires on the next tick.
 double gm_tap_deadline(double now, bool fast);
 // A half-turn maps a point around a center; applying twice is identity.

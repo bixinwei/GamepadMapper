@@ -3,6 +3,36 @@
 #include <math.h>
 #include <stdio.h>
 int main(void) {
+    // Start at the configured deadzone; release at 65% of it, without drift.
+    GMStickSample sample=gm_stick_sample(.14,0,.15,1,false);
+    assert(!sample.active);
+    sample=gm_stick_sample(.18,0,.15,1,false); assert(sample.active && sample.vector.x>0);
+    for (int frame=0;frame<100;frame++) {
+        sample=gm_stick_sample(frame%2?.149:.151,0,.15,1,sample.active);
+        assert(sample.active);
+    }
+    sample=gm_stick_sample(.10,0,.15,1,true); assert(sample.active && sample.vector.x==0);
+    sample=gm_stick_sample(.09,0,.15,1,true); assert(!sample.active);
+    assert(!gm_stick_sample(0,0,.15,1,true).active);
+    assert(!gm_stick_sample(NAN,0,.15,1,true).active);
+    assert(!gm_stick_sample(0,0,0,1,true).active);
+    sample=gm_stick_sample(1,1,.15,1,false);
+    assert(sample.active && fabs(hypot(sample.vector.x,sample.vector.y)-1)<1e-9);
+    assert(gm_stick_keepalive_due(1,0));
+    assert(!gm_stick_keepalive_due(1.05,1));
+    assert(gm_stick_keepalive_due(1.08,1));
+    assert(gm_stick_keepalive_due(1,2));
+    for (int hz=30;hz<=120;hz*=2) {
+        double last=1;
+        int refreshes=0;
+        for (int i=1;i<=hz*10;i++) {
+            double now=1+(double)i/hz;
+            if (gm_stick_keepalive_due(now,last)) {
+                assert(now-last<=.075+1.0/hz+1e-9); last=now; refreshes++;
+            }
+        }
+        assert(refreshes>=99 && refreshes<=134);
+    }
     GMPoint p = gm_stick(.02,.03,.15,1); assert(!gm_stick_active(p));
     p=gm_stick(1,0,.15,1); assert(fabs(p.x-1)<1e-9 && p.y==0);
     p=gm_stick(0,1,.15,1); assert(fabs(p.y+1)<1e-9);
@@ -75,5 +105,5 @@ int main(void) {
     assert(!gm_touch_repair_side(GM_TOUCH_UNKNOWN,GM_TOUCH_LEFT));
     assert(!gm_touch_repair_side(GM_TOUCH_LEFT,GM_TOUCH_UNKNOWN));
     assert(gm_touch_repair_side(GM_TOUCH_UNKNOWN,GM_TOUCH_UNKNOWN));
-    puts("PASS: stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity; fast tap deadlines at 30/60/120 Hz; touch correction geometry, current/previous deltas, per-landscape-side gating and default off");
+    puts("PASS: left-stick hysteresis, stable hold refresh at 30/60/120 Hz; stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity; fast tap deadlines at 30/60/120 Hz; touch correction geometry, current/previous deltas, per-landscape-side gating and default off");
 }
