@@ -17,7 +17,15 @@ static NSString* LCOriginalSelfTest() {
     target[0]=target[1]=125;engine.JJScanMemory(range,target,JJ_Search_Type_SInt);
     hits=engine.getResults(16);bool refine=hits.size()==1&&hits[0]==(void*)b;
     int32_t result=130;bool write=engine.JJWriteMemory(b,&result,JJ_Search_Type_SInt)&&*b==130;
-    return [NSString stringWithFormat:@"%@: original JJMemoryEngine; fresh 100=%@; refresh 125=%@; refine 125=%@; write/readback=%@; guard page",
-            initial&&refresh&&refine&&write?@"PASS":@"FAIL",
-            initial?@"OK":@"FAIL",refresh?@"OK":@"FAIL",refine?@"OK":@"FAIL",write?@"OK":@"FAIL"];
+    // Reproduce a confirmed original engine bug: an earlier match below the
+    // requested minimum used to break the scan of the rest of that region.
+    *a=100;*b=100;*c=100;
+    JJMemoryEngine bounded(mach_task_self());
+    target[0]=target[1]=100;
+    bounded.JJScanMemory(AddrRange{base+24,base+total},target,JJ_Search_Type_SInt);
+    auto bh=bounded.getResults(16);
+    bool rangeStart=bh.size()==2&&std::find(bh.begin(),bh.end(),(void*)b)!=bh.end()&&std::find(bh.begin(),bh.end(),(void*)c)!=bh.end();
+    return [NSString stringWithFormat:@"%@: original JJMemoryEngine; fresh 100=%@; refresh 125=%@; refine 125=%@; write/readback=%@; range-start=%@; guard page",
+            initial&&refresh&&refine&&write&&rangeStart?@"PASS":@"FAIL",
+            initial?@"OK":@"FAIL",refresh?@"OK":@"FAIL",refine?@"OK":@"FAIL",write?@"OK":@"FAIL",rangeStart?@"OK":@"FAIL"];
 }

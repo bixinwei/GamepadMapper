@@ -10,11 +10,22 @@ p=root/'MemScan.h'
 # result storage, and original Objective-C/JS interfaces.
 replace(p,'#include <ext/hash_map>','#include <map>\n#include <algorithm>\n#include <cstdint>')
 replace(p,'for(int s=0; s<size; s+=PAGE_SIZE)','for(size_t s=0; s<size; s+=PAGE_SIZE)')
+replace(p,'''        size_t size=*psize;
+        for(size_t s=0; s<size; s+=PAGE_SIZE)''','''        *remapped=false;
+        size_t size=*psize;
+        for(size_t s=0; s<size; s+=PAGE_SIZE)''')
+replace(p,'''                mach_port_t object_name;
+                mach_vm_size_t region_size=size;''','''                mach_port_t object_name=MACH_PORT_NULL;
+                mach_vm_size_t region_size=size;''')
+replace(p,'                if(kr==KERN_SUCCESS && info.user_tag==VM_MEMORY_MALLOC_NANO) {','''                if(object_name!=MACH_PORT_NULL) mach_port_deallocate(mach_task_self(),object_name);
+                if(kr==KERN_SUCCESS && info.user_tag==VM_MEMORY_MALLOC_NANO) {''')
+
 replace(p,'if(vm_read_overwrite(this->task, (vm_address_t)(base+s), sizeof(a), (vm_address_t)&a, (vm_size_t*)&a)!=KERN_SUCCESS)','vm_size_t got=0;\n            if(vm_read_overwrite(this->task, (vm_address_t)(base+s), sizeof(a), (vm_address_t)&a, &got)!=KERN_SUCCESS || got!=sizeof(a))')
 # When an alias cannot be made, use the same-process copy path. Do not drop
 # a whole mapped interval simply because one mapping operation failed.
 replace(p,'''                if(kr==KERN_NO_SPACE)
-                    throw bad_alloc();''','''                vm_address_t copyBuffer=0;
+                    throw bad_alloc();''','''                buffer=0;
+                vm_address_t copyBuffer=0;
                 if(vm_allocate(mach_task_self(), &copyBuffer, size, VM_FLAGS_ANYWHERE)==KERN_SUCCESS) {
                     vm_size_t got=0;
                     if(vm_read_overwrite(this->task, (vm_address_t)base, size, copyBuffer, &got)==KERN_SUCCESS && got==size) {
