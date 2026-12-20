@@ -1,4 +1,4 @@
-# H5GG-LiveContainer v0.2 (diagnostic prototype)
+# H5GG-LiveContainer v0.3 (diagnostic prototype)
 
 Experimental, in-process local-game memory scanner with an original native iOS UI.
 Numeric search types and the basic H5GG scanning model were adapted from H5GG-Revamped (MIT, RootHide copyright; source reference https://github.com/Mods-Center-iOS/H5GG-Revamped/tree/d84028a071ee23d223d29bb332fcbaee00b3b6f7).
@@ -19,3 +19,12 @@ This is NOT a full upstream H5GG fork or interchangeable binary. It is a compact
 - 纯 C++ 回归测试复现整数100→刷新→125，非对齐地址、跨块匹配、超过旧10万地址限制、八种整数类型、失败回读、原浮点匹配。
 - 真机自检复现100→刷新→125，使用插件独立分配的测试页，保留唯一发生变化的非对齐地址。
 - 诊断显示新搜实际读取/目标大小、扫描区域、跳过页及筛选回读数量；没有匹配时不会伪造新搜结果。游戏真实数值可能换址、为其他整数宽度、仅为显示缓存或以其他方式存储，不能保证所有游戏。
+
+
+## v0.3 原版 H5GG 兼容读取及区段诊断
+
+- 依据公开 MIT H5GG 源码的 [MemScan.h](https://github.com/H5GG/H5GG/blob/b47b56676c89124362bd11aa3aaf95b02c07ca22/MemScan.h) 中 loadRegion/FirstScan/ScanAgain 的内存读取策略实现独立的同进程兼容后端。兼容读优先使用短生命周期、有限大小的 vm_remap 别名，普通复制后端用 vm_read_overwrite；失败按页继续，不变更内存权限，不跨进程，不进行代码补丁。原版针对 NANO 使用原地址的直接读取，此处保守使用复制读取，不直接解引用游戏原指针。
+- 默认保持全地址范围 0x0 至 0x800000000000；原版内置表单的默认上限是 0x200000000（8 GiB 地址）。诊断显示原版默认范围外的映射区字节数和当前候选数。原版范围外有候选不等于确认游戏真实值在该处；应进一步筛选验证。默认仅可写非执行区，可选择包含只读非执行区的诊断扫描；只读地址不允许写入。
+- 顶部「兼容读 / 复制读」切换读取后端，分别新搜对比；「可写区 / 可读区」切换区域范围（清除旧候选）。诊断区显示初搜映射/复制次数、失败次数、跳过页、覆盖区间、筛选回读数量。
+- 自检使用插件自行分配的测试页分别执行两种后端的 100→125，并明确显示是否真正使用映射。核心 test_core 验证后端选择、映射失败回退、两者均失败、NANO 复制与既有整数测试；未在 iOS 真机验证。
+- 原版对某些游戏无效的实际原因仍须在具体游戏验证；可能是值位于默认上限外、部分区段不可读、值储存形式/地址变化，或数值并不在当前进程。不能承诺任意游戏均可修改。

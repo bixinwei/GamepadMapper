@@ -56,5 +56,19 @@ int main(){
  // Existing float alignment and exact behavior remain unchanged.
  assert(parse("1.25",Kind::F32,v));std::vector<uint8_t> floats(32,0);std::memcpy(floats.data()+8,v.data,4);
  candidates=scan(floats,v,12);assert((candidates==std::vector<uint64_t>{8}));
- std::cout<<"PASS: 100->refresh->125 exact integer refinement; 100k+ candidates; unaligned/chunk-boundary integer matches; all integer widths; read failures and existing floats\n";
+ // Verify real backend selection logic with independent test doubles.
+ ReadCounters counters;int mapCalls=0,copyCalls=0;
+ auto mapOK=[&]{mapCalls++;return true;};auto mapFail=[&]{mapCalls++;return false;};
+ auto copyOK=[&]{copyCalls++;return true;};auto copyFail=[&]{copyCalls++;return false;};
+ assert(readWithFallback(ReadMode::Compatible,false,counters,mapOK,copyFail));
+ assert(mapCalls==1&&copyCalls==0&&counters.mapped==1);
+ assert(readWithFallback(ReadMode::Compatible,false,counters,mapFail,copyOK));
+ assert(mapCalls==2&&copyCalls==1&&counters.mapFailed==1&&counters.copied==1);
+ assert(!readWithFallback(ReadMode::Compatible,false,counters,mapFail,copyFail));
+ assert(counters.mapFailed==2&&counters.copyFailed==1);
+ assert(readWithFallback(ReadMode::Copy,false,counters,mapFail,copyOK));
+ assert(mapCalls==3&&counters.copied==2);
+ assert(readWithFallback(ReadMode::Compatible,true,counters,mapFail,copyOK));
+ assert(mapCalls==3&&counters.nanoCopied==1&&counters.copied==3);
+ std::cout<<"PASS: 100->refresh->125 exact integer refinement; 100k+ candidates; unaligned/chunk-boundary integer matches; all integer widths; read failures and existing floats; compatibility remap/copy fallback and NANO path\n";
 }

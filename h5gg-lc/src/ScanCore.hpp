@@ -74,6 +74,18 @@ inline std::string format(const void* b,Kind k) {
 inline bool contains(uint64_t lo,uint64_t hi,uint64_t p,size_t n){return lo<=p && p<hi && n<=hi-p;}
 inline uint64_t aligned(uint64_t n,size_t step) { if(step==0)return n; auto r=n%step; return r? n+(step-r):n; }
 inline bool integerKind(Kind k){return k>=Kind::I8 && k<=Kind::U64;}
+enum class ReadMode { Compatible, Copy };
+struct ReadCounters {uint64_t mapped=0,copied=0,mapFailed=0,copyFailed=0,nanoCopied=0;};
+// The two backends are intentionally independent. Never treat a failed read as zero.
+template<class Map,class Copy> bool readWithFallback(ReadMode mode,bool nano,ReadCounters& c,Map map,Copy copy){
+    if(mode==ReadMode::Compatible && !nano){
+        if(map()){c.mapped++;return true;}
+        c.mapFailed++;
+    }
+    if(copy()){c.copied++;if(mode==ReadMode::Compatible&&nano)c.nanoCopied++;return true;}
+    c.copyFailed++;return false;
+}
+
 // Scan integer values at every byte offset (including packed/unaligned fields).
 // Floating-point behavior remains naturally aligned. Return false if collection stops.
 template<class Emit> bool scanChunk(const uint8_t* b,size_t n,uint64_t address,const Value& v,double tolerance,Emit emit) {
