@@ -1,0 +1,17 @@
+name: Build H5GG LiveContainer
+on:
+  push:
+    branches: [h5gg-livecontainer]
+  workflow_dispatch:
+jobs:
+  iphoneos-arm64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run core tests and compile for iPhoneOS
+        run: bash h5gg-lc/build.sh
+      - name: Upload compiled library
+        uses: actions/upload-artifact@v4
+        with:
+          name: H5GG-LiveContainer-arm64
+          path: h5gg-lc/dist/
