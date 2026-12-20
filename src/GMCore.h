@@ -18,4 +18,7 @@ double gm_tap_deadline(double now, bool fast);
 GMPoint gm_rotate180_point(GMPoint p, GMPoint center);
 // Convert visual coordinates to the actual game touch coordinates.
 GMPoint gm_touch_point(GMPoint p, GMRect window, bool rotate180);
+// Only the explicitly selected landscape direction is repaired.
+typedef enum { GM_TOUCH_OFF=0, GM_TOUCH_LEFT, GM_TOUCH_RIGHT, GM_TOUCH_UNKNOWN } GMTouchSide;
+bool gm_touch_repair_side(GMTouchSide configured, GMTouchSide current);
 #endif

@@ -4,6 +4,7 @@
 #import <GameController/GameController.h>
 #import "GMCore.h"
 #import "GMTouchEngine.h"
+#import "GMTouchRepair.h"
 #import <math.h>
 
 static NSArray<NSString *> *GMKeys(void) { return @[@"A",@"B",@"X",@"Y",@"LB",@"RB",@"LT",@"RT",@"↑",@"↓",@"←",@"→",@"L3",@"R3",@"Menu",@"View",@"LS",@"RS"]; }
@@ -20,6 +21,24 @@ static BOOL GMStickKey(NSString *key) { return [key isEqualToString:@"LS"] || [k
 static NSString *GMDefaultMode(NSString *key) { return ([key isEqualToString:@"LT"] || [key isEqualToString:@"RT"] || GMStickKey(key))?@"hold":@"tap"; }
 static UIColor *GMAccent(void) { return [UIColor colorWithRed:0.25 green:0.86 blue:0.65 alpha:1]; }
 static NSString *GMOrientation(UIWindow *w) { return w.bounds.size.width>=w.bounds.size.height?@"landscape":@"portrait"; }
+// UIInterfaceOrientation uses the opposite landscape naming to UIDeviceOrientation.
+static NSString *GMLandscapeSide(UIWindow *w) {
+    if (!w || ![GMOrientation(w) isEqual:@"landscape"]) return @"off";
+    UIInterfaceOrientation o=w.windowScene.interfaceOrientation;
+    if (!UIInterfaceOrientationIsLandscape(o)) o=UIApplication.sharedApplication.statusBarOrientation;
+    if (o==UIInterfaceOrientationLandscapeLeft) return @"left";
+    if (o==UIInterfaceOrientationLandscapeRight) return @"right";
+    UIDeviceOrientation d=UIDevice.currentDevice.orientation;
+    if (d==UIDeviceOrientationLandscapeLeft) return @"right";
+    if (d==UIDeviceOrientationLandscapeRight) return @"left";
+    return @"unknown";
+}
+static GMTouchSide GMTouchSideForName(NSString *name) {
+    if ([name isEqual:@"left"]) return GM_TOUCH_LEFT;
+    if ([name isEqual:@"right"]) return GM_TOUCH_RIGHT;
+    if ([name isEqual:@"unknown"]) return GM_TOUCH_UNKNOWN;
+    return GM_TOUCH_OFF;
+}
 static CGPoint GMClampPoint(CGPoint p, CGRect bounds) { return CGPointMake(gm_clamp(p.x,CGRectGetMinX(bounds)+2,CGRectGetMaxX(bounds)-2),gm_clamp(p.y,CGRectGetMinY(bounds)+2,CGRectGetMaxY(bounds)-2)); }
 static NSString *GMProfilePath(void) {
     NSString *doc=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
@@ -36,12 +55,13 @@ static NSMutableDictionary *GMDefaults(void) {
     double xy[][2]={{.82,.68},{.91,.79},{.71,.79},{.82,.89},{.10,.13},{.90,.13},{.11,.28},{.89,.28},{.25,.50},{.25,.74},{.15,.62},{.35,.62},{.16,.86},{.70,.60},{.5,.12},{.40,.12},{.21,.75},{.73,.45}};
     NSMutableDictionary *map=[NSMutableDictionary new];
     for (NSUInteger i=0;i<keys.count;i++) map[keys[i]]=[@{@"x":@(xy[i][0]),@"y":@(xy[i][1]),@"on":@([keys[i] isEqualToString:@"A"]),@"mode":GMDefaultMode(keys[i])} mutableCopy];
-    return [@{@"bindings":map,@"enabled":@NO,@"deadzone":@.15,@"sensitivity":@1.0,@"radius":@.115,@"cameraRange":@.55,@"swipeRight":@YES,@"touchRotate180":@NO,@"bubbleX":@.95,@"bubbleY":@.08} mutableCopy];
+    return [@{@"bindings":map,@"enabled":@NO,@"deadzone":@.15,@"sensitivity":@1.0,@"radius":@.115,@"cameraRange":@.55,@"swipeRight":@YES,@"touchFixSide":@"off",@"bubbleX":@.95,@"bubbleY":@.08} mutableCopy];
 }
 static NSMutableDictionary *GMParseProfile(id raw) {
     NSMutableDictionary *p=GMDefaults(); if (![raw isKindOfClass:NSDictionary.class]) return p;
     NSDictionary *r=raw;
-    for (NSString *k in @[@"enabled",@"swipeRight",@"touchRotate180"]) if ([r[k] isKindOfClass:NSNumber.class]) p[k]=@([r[k] boolValue]);
+    for (NSString *k in @[@"enabled",@"swipeRight"]) if ([r[k] isKindOfClass:NSNumber.class]) p[k]=@([r[k] boolValue]);
+    if ([r[@"touchFixSide"] isKindOfClass:NSString.class] && [@[@"off",@"left",@"right",@"unknown"] containsObject:r[@"touchFixSide"]]) p[@"touchFixSide"]=r[@"touchFixSide"];
     if ([r[@"deadzone"] isKindOfClass:NSNumber.class]) p[@"deadzone"]=@(gm_clamp([r[@"deadzone"] doubleValue],.03,.5));
     if ([r[@"sensitivity"] isKindOfClass:NSNumber.class]) p[@"sensitivity"]=@(gm_clamp([r[@"sensitivity"] doubleValue],.3,2.5));
     if ([r[@"radius"] isKindOfClass:NSNumber.class]) p[@"radius"]=@(gm_clamp([r[@"radius"] doubleValue],.04,.25));
@@ -73,7 +93,7 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 @property(nonatomic,strong) UIButton *enableButton;
 @property(nonatomic,strong) UIButton *testButton;
 @property(nonatomic,strong) UIButton *rightModeButton;
-@property(nonatomic,strong) UIButton *touchRotationButton;
+@property(nonatomic,strong) UIButton *touchRepairButton;
 @property(nonatomic,strong) UILabel *selectionLabel;
 @property(nonatomic,strong) UIButton *selectedEnable;
 @property(nonatomic,strong) UIButton *selectedMode;
@@ -140,6 +160,9 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 @property(nonatomic) BOOL waitNeutral;
 @property(nonatomic) BOOL enabled;
 @property(nonatomic) BOOL active;
+@property(nonatomic) BOOL touchRepairActive;
+@property(nonatomic) BOOL touchRepairUnavailable;
+@property(nonatomic,copy) NSString *lastLandscapeSide;
 @property(nonatomic) NSUInteger testHits;
 @property(nonatomic) NSUInteger testFrames;
 @property(nonatomic) BOOL testPressed;
@@ -160,10 +183,10 @@ static NSMutableDictionary *GMParseProfile(id raw) {
 - (void)writeDiagnostic;
 - (void)resetProfile;
 - (void)flipRightMode;
-- (void)toggleTouchRotation;
-- (CGPoint)dispatchPoint:(CGPoint)p inWindow:(UIWindow *)window;
-- (BOOL)beginTouch:(NSString *)key at:(CGPoint)p inWindow:(UIWindow *)window;
-- (void)moveGameTouch:(NSString *)key at:(CGPoint)p;
+- (void)toggleTouchRepair;
+- (void)syncTouchRepair;
+- (BOOL)touchRepairSelected;
+- (void)disableTouchRepair;
 - (CGPoint)pointFor:(NSString *)key;
 - (CGPoint)markerPointFor:(NSString *)key;
 - (void)ensureTop;
@@ -209,7 +232,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     _enableButton=GMButton(@"启用",self,@selector(onEnable)); [_panel addSubview:_enableButton];
     _testButton=GMButton(@"A 键自检",self,@selector(onTest)); [_panel addSubview:_testButton];
     _rightModeButton=GMButton(@"右摇杆",self,@selector(onRight)); [_panel addSubview:_rightModeButton];
-    _touchRotationButton=GMButton(@"坐标0°",self,@selector(onTouchRotation)); _touchRotationButton.titleLabel.minimumScaleFactor=.60; [_panel addSubview:_touchRotationButton];
+    _touchRepairButton=GMButton(@"触摸修复",self,@selector(onTouchRepair)); _touchRepairButton.titleLabel.minimumScaleFactor=.60; [_panel addSubview:_touchRepairButton];
     UIButton *reset=GMButton(@"重置",self,@selector(onReset)); reset.tag=101; [_panel addSubview:reset];
     UIButton *close=GMButton(@"保存关闭",self,@selector(onClose)); close.tag=102; [_panel addSubview:close];
     UIButton *collapse=GMButton(@"收起",self,@selector(onCollapse)); collapse.tag=103; [_panel addSubview:collapse];
@@ -260,7 +283,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 - (void)onEnable { [self.mapper toggleEnabled]; }
 - (void)onTest { [self.mapper startTest]; }
 - (void)onRight { [self.mapper flipRightMode]; }
-- (void)onTouchRotation { [self.mapper toggleTouchRotation]; }
+- (void)onTouchRepair { [self.mapper toggleTouchRepair]; }
 - (void)onReset { [self.mapper resetProfile]; }
 - (void)onExitTest { [self.mapper stopTest]; }
 - (void)onHit { [self.mapper recordHit]; }
@@ -277,7 +300,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     _panel.frame=CGRectMake(MAX(safe.left+4,(w-panelW)/2),safe.top+4,panelW,204);
     _status.frame=CGRectMake(8,3,panelW-62,30);
     [_panel viewWithTag:103].frame=CGRectMake(panelW-50,4,44,26);
-    NSArray *buttons=@[_enableButton,_testButton,_rightModeButton,_touchRotationButton,[_panel viewWithTag:101],[_panel viewWithTag:102]];
+    NSArray *buttons=@[_enableButton,_testButton,_rightModeButton,_touchRepairButton,[_panel viewWithTag:101],[_panel viewWithTag:102]];
     CGFloat bw=(panelW-32)/6;
     for (NSUInteger i=0;i<buttons.count;i++) ((UIView *)buttons[i]).frame=CGRectMake(6+i*(bw+4),34,bw,30);
     NSArray *labels=@[_deadLabel,_sensitivityLabel,_radiusLabel,_cameraRangeLabel],*sliders=@[_deadSlider,_sensitivitySlider,_radiusSlider,_cameraRangeSlider];
@@ -306,9 +329,12 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     [self.enableButton setTitle:self.mapper.enabled?@"已启用":@"启用" forState:UIControlStateNormal];
     self.enableButton.backgroundColor=self.mapper.enabled?[UIColor colorWithRed:.05 green:.40 blue:.29 alpha:1]:[UIColor colorWithWhite:.25 alpha:1];
     [self.rightModeButton setTitle:[self.mapper.profile[@"swipeRight"] boolValue]?@"RS:滑动":@"RS:摇杆" forState:UIControlStateNormal];
-    BOOL touchRotated=[self.mapper.profile[@"touchRotate180"] boolValue];
-    [self.touchRotationButton setTitle:touchRotated?@"坐标180°":@"坐标0°" forState:UIControlStateNormal];
-    self.touchRotationButton.backgroundColor=touchRotated?[UIColor colorWithRed:.05 green:.40 blue:.29 alpha:1]:[UIColor colorWithWhite:.25 alpha:1];
+    BOOL fixSelected=[self.mapper touchRepairSelected];
+    self.touchRepairButton.enabled=[self.mapper.orientation isEqual:@"landscape"];
+    NSString *fixTitle=fixSelected?@"修复:开":@"触摸修复";
+    if (!fixSelected && ![self.mapper.profile[@"touchFixSide"] isEqual:@"off"]) fixTitle=@"修复:另一侧";
+    [self.touchRepairButton setTitle:fixTitle forState:UIControlStateNormal];
+    self.touchRepairButton.backgroundColor=fixSelected?[UIColor colorWithRed:.05 green:.40 blue:.29 alpha:1]:[UIColor colorWithWhite:.25 alpha:1];
     self.status.text=[self.mapper statusText];
     NSString *selected=self.mapper.selectedKey;
     NSDictionary *binding=selected?self.mapper.profile[@"bindings"][selected]:nil;
@@ -345,9 +371,9 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
     if (self.active) [self ensureTop];
-    NSLog(@"[GamepadMapper 0.7] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"[GamepadMapper 0.8] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
-- (void)onInactive:(NSNotification *)n { self.active=NO; self.clock.paused=YES; [self clearInputs]; self.overlayWindow.hidden=YES; }
+- (void)onInactive:(NSNotification *)n { self.active=NO; self.clock.paused=YES; [self clearInputs]; [self disableTouchRepair]; self.overlayWindow.hidden=YES; }
 - (void)onActive:(NSNotification *)n { self.active=YES; self.lastTick=0; self.clock.paused=NO; self.waitNeutral=YES; [self ensureTop]; }
 - (void)onTopTimer:(NSTimer *)timer {
     // Recover if a guest app missed the foreground notification, but never raise while backgrounded.
@@ -391,6 +417,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     return best;
 }
 - (void)detachOverlay {
+    [self disableTouchRepair];
     self.overlayWindow.hidden=YES;
     self.overlayWindow.mapperView=nil;
     self.overlayWindow.rootViewController=nil;
@@ -412,7 +439,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     ow.rootViewController=vc; ow.mapperView=self.overlay;
     // Do NOT call makeKeyAndVisible: that can steal the game's existing key window.
     ow.hidden=NO;
-    [self.overlay refresh]; [self repairTopFor:w];
+    [self syncTouchRepair]; [self.overlay refresh]; [self repairTopFor:w];
 }
 - (void)repairTopFor:(UIWindow *)game {
     GMOverlayWindow *ow=self.overlayWindow;
@@ -443,7 +470,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
     if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
     if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
-    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 0.7] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 0.8] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
 }
 - (void)ensureTop {
     if (!self.active || self.filePicker) return;
@@ -455,7 +482,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (w!=self.window || !self.overlayWindow || self.overlayWindow.windowScene!=w.windowScene || ![self.orientation isEqual:GMOrientation(w)]) {
         [self attachTo:w]; return;
     }
-    [self repairTopFor:w];
+    [self syncTouchRepair]; [self repairTopFor:w];
 }
 - (void)save {
     if (!self.profilePath || !self.profile || !self.orientation) return;
@@ -532,14 +559,14 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (!incoming.count) { self.note=@"未找到横屏/竖屏映射"; [self.overlay refresh]; return NO; }
     [self clearInputs]; [self.profiles addEntriesFromDictionary:incoming];
     self.profile=self.profiles[self.orientation]?:GMDefaults(); self.profile[@"enabled"]=@NO; self.enabled=NO; self.selectedKey=nil;
-    self.note=@"导入成功 · 检查位置后启用"; [self save]; [self.overlay refresh]; return YES;
+    self.note=@"导入成功 · 检查位置后启用"; [self syncTouchRepair]; [self save]; [self.overlay refresh]; return YES;
 }
 - (void)importClipboard { NSString *text=UIPasteboard.generalPasteboard.string; [self applyImportedData:[text dataUsingEncoding:NSUTF8StringEncoding]]; }
 - (BOOL)presentPicker:(UIDocumentPickerViewController *)picker exporting:(BOOL)exporting {
     UIViewController *presenter=self.window.rootViewController;
     while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed) presenter=presenter.presentedViewController;
     if (!presenter || presenter.isBeingDismissed || !presenter.viewIfLoaded.window || self.filePicker) return NO;
-    [self clearInputs]; self.filePicker=picker; self.pickerExporting=exporting; self.pickerStarted=CACurrentMediaTime(); picker.delegate=self;
+    [self clearInputs]; [self disableTouchRepair]; self.filePicker=picker; self.pickerExporting=exporting; self.pickerStarted=CACurrentMediaTime(); picker.delegate=self;
     self.overlayWindow.hidden=YES;
     [presenter presentViewController:picker animated:YES completion:nil];
     picker.presentationController.delegate=self;
@@ -580,24 +607,48 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { if (controller==self.filePicker) [self finishPicker]; }
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController { if (presentationController.presentedViewController==self.filePicker) [self finishPicker]; }
-- (void)toggleEditor { if (self.overlay.testing) { [self stopTest]; return; } [self clearInputs]; self.overlay.editing=!self.overlay.editing; self.overlay.panelCollapsed=NO; if (!self.overlay.editing) [self save]; [self.overlay refresh]; }
+- (void)toggleEditor { if (self.overlay.testing) { [self stopTest]; return; } [self clearInputs]; self.overlay.editing=!self.overlay.editing; self.overlay.panelCollapsed=NO; if (!self.overlay.editing) [self save]; [self syncTouchRepair]; [self.overlay refresh]; }
 - (void)toggleEnabled { [self clearInputs]; if (!self.enabled) [self.touch resetFailure]; self.enabled=!self.enabled; self.profile[@"enabled"]=@(self.enabled); [self save]; [self.overlay refresh]; }
-- (void)toggleTouchRotation {
-    [self clearInputs]; // cancel existing contacts in their old coordinate system
-    self.profile[@"touchRotate180"]=@(![self.profile[@"touchRotate180"] boolValue]);
-    self.note=[self.profile[@"touchRotate180"] boolValue]?@"触摸坐标已旋转180°":@"原始触摸坐标";
-    [self save]; [self.overlay refresh];
+- (BOOL)touchRepairSelected {
+    NSString *side=GMLandscapeSide(self.window);
+    return gm_touch_repair_side(GMTouchSideForName(self.profile[@"touchFixSide"]),GMTouchSideForName(side));
+}
+- (void)disableTouchRepair {
+    GMSetTouchRepairWindow(nil);
+    self.touchRepairActive=NO;
+}
+- (void)syncTouchRepair {
+    NSString *side=GMLandscapeSide(self.window);
+    BOOL changedSide=![side isEqual:self.lastLandscapeSide];
+    self.lastLandscapeSide=side;
+    BOOL want=self.active && !self.filePicker && !self.overlay.editing && !self.overlay.testing && [self touchRepairSelected] && !self.touchRepairUnavailable;
+    if (want!=self.touchRepairActive) {
+        [self clearInputs];
+        BOOL ok=GMSetTouchRepairWindow(want?self.window:nil);
+        self.touchRepairActive=want && ok;
+        if (want && !ok) { self.touchRepairUnavailable=YES; self.note=@"当前系统无法修复触摸"; }
+        [self.overlay refresh];
+    } else if (changedSide && self.overlay.editing) [self.overlay refresh];
+}
+- (void)toggleTouchRepair {
+    NSString *side=GMLandscapeSide(self.window);
+    if ([side isEqual:@"off"]) return;
+    [self clearInputs];
+    BOOL was=[self touchRepairSelected];
+    self.profile[@"touchFixSide"]=was?@"off":side;
+    self.note=was?@"触摸修复已关闭":( [side isEqual:@"unknown"]?@"触摸修复开启 · 方向未知":@"触摸修复已开启 · 当前横屏");
+    [self syncTouchRepair]; [self save]; [self.overlay refresh];
 }
 - (void)flipRightMode { self.profile[@"swipeRight"]=@(![self.profile[@"swipeRight"] boolValue]); [self clearInputs]; [self save]; [self.overlay refresh]; }
-- (void)resetProfile { [self clearInputs]; self.selectedKey=nil; self.profile=GMDefaults(); self.enabled=NO; [self.touch resetFailure]; [self save]; [self.overlay refresh]; }
+- (void)resetProfile { [self clearInputs]; self.selectedKey=nil; self.profile=GMDefaults(); self.enabled=NO; [self.touch resetFailure]; [self syncTouchRepair]; [self save]; [self.overlay refresh]; }
 - (void)slidersChanged { if (!self.overlay.editing) return; self.profile[@"deadzone"]=@(self.overlay.deadSlider.value); self.profile[@"sensitivity"]=@(self.overlay.sensitivitySlider.value); self.profile[@"radius"]=@(self.overlay.radiusSlider.value); self.profile[@"cameraRange"]=@(self.overlay.cameraRangeSlider.value); [self save]; [self.overlay refresh]; }
-- (void)startTest { [self clearInputs]; [self.touch resetFailure]; self.testHits=0; self.testFrames=self.touch.sentFrames; self.overlay.editing=NO; self.overlay.testing=YES; [self.overlay refresh]; [self.overlay layoutIfNeeded]; }
-- (void)stopTest { [self clearInputs]; [self writeDiagnostic]; self.overlay.testing=NO; self.overlay.editing=YES; self.overlay.panelCollapsed=NO; [self.overlay refresh]; }
+- (void)startTest { [self clearInputs]; [self.touch resetFailure]; self.testHits=0; self.testFrames=self.touch.sentFrames; self.overlay.editing=NO; self.overlay.testing=YES; [self syncTouchRepair]; [self.overlay refresh]; [self.overlay layoutIfNeeded]; }
+- (void)stopTest { [self clearInputs]; [self writeDiagnostic]; self.overlay.testing=NO; self.overlay.editing=YES; self.overlay.panelCollapsed=NO; [self syncTouchRepair]; [self.overlay refresh]; }
 - (void)recordHit { if (!self.inTestDispatch) return; self.testHits++; [self.overlay refresh]; }
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 0.7\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nTouch coordinate rotation: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,[self.profile[@"touchRotate180"] boolValue]?@"180":@"0",self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 0.8\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {
@@ -613,30 +664,15 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (@available(iOS 13.0,*)) view=p.buttonOptions.isPressed;
     return @{@"A":@(p.buttonA.isPressed),@"B":@(p.buttonB.isPressed),@"X":@(p.buttonX.isPressed),@"Y":@(p.buttonY.isPressed),@"LB":@(p.leftShoulder.isPressed),@"RB":@(p.rightShoulder.isPressed),@"LT":@(lt),@"RT":@(rt),@"↑":@(p.dpad.up.isPressed),@"↓":@(p.dpad.down.isPressed),@"←":@(p.dpad.left.isPressed),@"→":@(p.dpad.right.isPressed),@"L3":@(l3),@"R3":@(r3),@"Menu":@(menu),@"View":@(view)};
 }
-// Only the final synthetic game touch is corrected. All profiles, editing,
-// marker positions, joystick calculations and rollover bookkeeping stay visual.
-// The overlay self-test and actual physical touches are deliberately untouched.
-- (CGPoint)dispatchPoint:(CGPoint)p inWindow:(UIWindow *)window {
-    if (!window || window!=self.window || ![self.profile[@"touchRotate180"] boolValue]) return p;
-    CGRect r=window.bounds;
-    GMPoint mapped=gm_touch_point((GMPoint){p.x,p.y},(GMRect){CGRectGetMinX(r),CGRectGetMinY(r),CGRectGetMaxX(r),CGRectGetMaxY(r)},true);
-    return CGPointMake(mapped.x,mapped.y);
-}
-- (BOOL)beginTouch:(NSString *)key at:(CGPoint)p inWindow:(UIWindow *)window {
-    return [self.touch begin:key at:[self dispatchPoint:p inWindow:window] inWindow:window];
-}
-- (void)moveGameTouch:(NSString *)key at:(CGPoint)p {
-    [self.touch move:key at:[self dispatchPoint:p inWindow:self.window]];
-}
 - (void)handleStick:(NSString *)key vector:(GMPoint)v dt:(double)dt {
     if (![self bindingOn:key] || !gm_stick_active(v)) { [self.touch end:key]; return; }
     CGPoint center=[self pointFor:key]; CGRect bounds=self.window.bounds;
     double radius=MIN(bounds.size.width,bounds.size.height)*[self.profile[@"radius"] doubleValue];
     BOOL swipe=[key isEqual:@"RS"] && [self.profile[@"swipeRight"] boolValue];
     if (!swipe) {
-        if (![self.touch has:key]) { [self beginTouch:key at:center inWindow:self.window]; return; }
+        if (![self.touch has:key]) { [self.touch begin:key at:center inWindow:self.window]; return; }
         GMPoint o=gm_offset((GMPoint){center.x,center.y},v,radius);
-        [self moveGameTouch:key at:GMClampPoint(CGPointMake(o.x,o.y),bounds)]; return;
+        [self.touch move:key at:GMClampPoint(CGPointMake(o.x,o.y),bounds)]; return;
     }
     // Relative camera: retain the old speed, but allow much longer strokes independently of joystick radius.
     // The mapped center remains the touch-down anchor, so re-seeding doesn't hit an unrelated control.
@@ -644,7 +680,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     GMPoint anchor={center.x,center.y};
     GMRect limits=gm_camera_bounds(anchor,(GMRect){CGRectGetMinX(bounds)+2,CGRectGetMinY(bounds)+2,CGRectGetMaxX(bounds)-2,CGRectGetMaxY(bounds)-2},range);
     if (![self.touch has:key]) {
-        if (![self beginTouch:key at:center inWindow:self.window]) return;
+        if (![self.touch begin:key at:center inWindow:self.window]) return;
         self.rightPoint=center;
         if (![self.touch flush]) return; // deliver Began before sending Moved, even on the first input tick
     }
@@ -655,14 +691,14 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
         GMSwipeStep step=gm_swipe_step(from,remaining,limits);
         CGFloat travelled=hypot(step.next.x-from.x,step.next.y-from.y);
         self.rightPoint=CGPointMake(step.next.x,step.next.y);
-        [self moveGameTouch:key at:self.rightPoint];
+        [self.touch move:key at:self.rightPoint];
         if (!step.clipped || hypot(step.remaining.x,step.remaining.y)<.001) break;
         // At the physical edge, re-anchor immediately inside this SAME display-link tick.
         // Flush any final movement first; then end old contact and begin a new one in order.
         if (roll==2 || (travelled<.001 && hypot(from.x-anchor.x,from.y-anchor.y)<.001)) break;
         if (![self.touch flush]) break;
         [self.touch end:key]; if (![self.touch flush]) break;
-        if (![self beginTouch:key at:center inWindow:self.window]) break;
+        if (![self.touch begin:key at:center inWindow:self.window]) break;
         self.rightPoint=center; self.rightRollovers++;
         if (![self.touch flush]) break;
         // Carry the clipped portion across the re-anchor; don't drop that frame's movement.
@@ -683,7 +719,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     }
     // Expiry runs before new presses each tick, so a fast tap ends on the next
     // input frame, after the previous frame has emitted its began event.
-    if ([self beginTouch:key at:point inWindow:window] && ![mode isEqual:@"hold"]) self.tapDeadlines[key]=@(gm_tap_deadline(now,[mode isEqual:@"fast"]));
+    if ([self.touch begin:key at:point inWindow:window] && ![mode isEqual:@"hold"]) self.tapDeadlines[key]=@(gm_tap_deadline(now,[mode isEqual:@"fast"]));
 }
 - (void)tick:(CADisplayLink *)link {
     if (!self.active || self.filePicker) return;
@@ -694,6 +730,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
         [self ensureTop]; w=self.window;
     }
     if (!w || !self.overlayWindow) return;
+    [self syncTouchRepair]; // before controller detection; works without gamepad
     if (!CGSizeEqualToSize(w.bounds.size,self.lastSize)) { [self clearInputs]; self.lastSize=w.bounds.size; [self repairTopFor:w]; [self.overlay refresh]; }
     GCController *c=nil; for (GCController *candidate in GCController.controllers) if (candidate.extendedGamepad) { if (candidate==self.controller) { c=candidate; break; } if (!c) c=candidate; }
     if (c!=self.controller) { [self clearInputs]; self.controller=c; [self.overlay refresh]; }

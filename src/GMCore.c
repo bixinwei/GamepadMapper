@@ -52,3 +52,7 @@ GMPoint gm_touch_point(GMPoint p, GMRect window, bool rotate180) {
     if (!rotate180) return p;
     return gm_rotate180_point(p,(GMPoint){(window.minX+window.maxX)*0.5,(window.minY+window.maxY)*0.5});
 }
+
+bool gm_touch_repair_side(GMTouchSide configured, GMTouchSide current) {
+    return configured>=GM_TOUCH_LEFT && configured<=GM_TOUCH_UNKNOWN && configured==current;
+}

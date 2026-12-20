@@ -66,5 +66,14 @@ int main(void) {
     GMPoint continued=gm_offset(visual,step.remaining,1);
     GMPoint reseeded=gm_touch_point(continued,screen,true);
     assert(reseeded.x==690 && reseeded.y==290);
-    puts("PASS: stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity; fast tap deadlines at 30/60/120 Hz; touch-only 180-degree mapping, unchanged default, offset bounds, reversed stick and rollover deltas");
+    assert(gm_touch_repair_side(GM_TOUCH_LEFT,GM_TOUCH_LEFT));
+    assert(!gm_touch_repair_side(GM_TOUCH_LEFT,GM_TOUCH_RIGHT));
+    assert(!gm_touch_repair_side(GM_TOUCH_RIGHT,GM_TOUCH_LEFT));
+    assert(gm_touch_repair_side(GM_TOUCH_RIGHT,GM_TOUCH_RIGHT));
+    assert(!gm_touch_repair_side(GM_TOUCH_OFF,GM_TOUCH_OFF));
+    assert(!gm_touch_repair_side(GM_TOUCH_OFF,GM_TOUCH_LEFT));
+    assert(!gm_touch_repair_side(GM_TOUCH_UNKNOWN,GM_TOUCH_LEFT));
+    assert(!gm_touch_repair_side(GM_TOUCH_LEFT,GM_TOUCH_UNKNOWN));
+    assert(gm_touch_repair_side(GM_TOUCH_UNKNOWN,GM_TOUCH_UNKNOWN));
+    puts("PASS: stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity; fast tap deadlines at 30/60/120 Hz; touch correction geometry, current/previous deltas, per-landscape-side gating and default off");
 }
