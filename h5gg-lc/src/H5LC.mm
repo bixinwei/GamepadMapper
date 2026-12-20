@@ -43,12 +43,15 @@ JSExportAs(editAll,-(int)editAll:(NSString *)value type:(NSString *)type);
  Value v; uint64_t from=A(start),to=A(end);
  BOOL zeroStart=[start isEqualToString:@"0"]||[start isEqualToString:@"0x0"]||[start isEqualToString:@"0x00000000"];
  if(!parse(C(value),kind(C(type)),v)|| (!from&&!zeroStart) || !to || from>=to){self.message=@"输入无效：数值、类型或地址范围";return;}
+ if(!fresh&&mem.scanned&&v.type!=mem.resultType){self.message=@"筛选类型须与首次搜索相同；如需改变类型请新搜";return;}
  self.lastInvalid=0;self.lastWasFresh=fresh;
  @try {
   try { if(fresh)mem.fresh(v,from,to); else mem.refine(v,from,to); }
   catch(const std::exception&){self.message=@"扫描未完成：内存不足或引擎异常";mem.stats.limited=true;return;}
  } @catch(NSException *e){self.message=e.reason?:@"扫描异常";return;}
- self.message=fresh?@"全新扫描完成":(mem.hits.empty()?@"旧地址无匹配；请使用「新搜」重新定位":@"旧地址筛选完成");
+ if(fresh)self.message=mem.hits.empty()?@"新搜无结果":@"新搜完成";
+ else if(mem.hits.empty())self.message=@"旧地址无匹配；当前值可点「新搜」重新定位";
+ else self.message=@"旧地址筛选完成";
 }
 -(void)searchFresh:(NSString*)value type:(NSString*)type from:(NSString*)start to:(NSString*)end {[self run:value type:type from:start to:end fresh:YES];}
 -(void)searchNumber:(NSString*)value type:(NSString*)type from:(NSString*)start to:(NSString*)end {[self run:value type:type from:start to:end fresh:!mem.scanned];}
@@ -56,8 +59,8 @@ JSExportAs(editAll,-(int)editAll:(NSString *)value type:(NSString *)type);
  NSMutableArray *a=[NSMutableArray new];self.lastInvalid=0;
  size_t from=(size_t)MAX(0,skip),limit=(size_t)MAX(0,MIN(maxCount,10000));
  for(size_t i=from;i<mem.hits.size()&&i-from<limit;i++){
-   auto h=mem.hits[i]; uint8_t b[8]{};bool ok=Memory::read(h.address,b,size(h.type));if(!ok)self.lastInvalid++;
-   [a addObject:@{@"address":Hex(h.address),@"type":S(names[int(h.type)]),@"value":ok?S(format(b,h.type)):@"", @"valid":@(ok)}];
+   auto address=mem.hits[i];Kind type=mem.resultType;uint8_t b[8]{};bool ok=Memory::read(address,b,size(type));if(!ok)self.lastInvalid++;
+   [a addObject:@{@"address":Hex(address),@"type":S(names[int(type)]),@"value":ok?S(format(b,type)):@"", @"valid":@(ok)}];
  }return a;
 }
 -(NSString*)getValue:(NSString*)address type:(NSString*)type{
@@ -71,26 +74,30 @@ JSExportAs(editAll,-(int)editAll:(NSString *)value type:(NSString *)type);
 -(int)editAll:(NSString*)value type:(NSString*)type{
  Value v;if(!parse(C(value),kind(C(type)),v)||mem.hits.empty()||mem.hits.size()>512){self.message=@"批量修改需先筛选至1～512条";return 0;}
  mem.stats.verified=0;mem.stats.failed=0;
- for(auto h:mem.hits){if(h.type==v.type&&Memory::write(h.address,v))mem.stats.verified++;else mem.stats.failed++;}
+ for(auto address:mem.hits){if(mem.resultType==v.type&&Memory::write(address,v))mem.stats.verified++;else mem.stats.failed++;}
  self.message=@"批量写入完成（仅计回读成功）";return (int)mem.stats.verified;
 }
 -(NSString*)getDiagnostics{
  auto &s=mem.stats;
- return [NSString stringWithFormat:@"%@\n结果 %zu · %@ · 范围区段 %llu · 读取 %.1f MB\n读取失败 %llu · 当前列表失效 %llu · 写入验证 %llu / 失败 %llu%@",
- self.message,mem.hits.size(),self.lastWasFresh?@"新搜":@"筛选/刷新",(unsigned long long)s.regions,s.bytes/1048576.0,
- (unsigned long long)s.unreadable,(unsigned long long)self.lastInvalid,(unsigned long long)s.verified,(unsigned long long)s.failed,
- s.limited?@"\n已达到扫描上限；请缩小地址范围或改变数值，结果不完整。":@""];
+ NSString *coverage=[NSString stringWithFormat:@"新搜 %.1f/%.1f MB · 区段 %llu/%llu · 跳过页 %llu",s.freshBytes/1048576.0,s.plannedBytes/1048576.0,(unsigned long long)s.scannedRegions,(unsigned long long)s.regions,(unsigned long long)s.freshUnreadable];
+ NSString *refine=self.lastWasFresh?@"":[NSString stringWithFormat:@" · 回读 %llu/%llu · 失败 %llu",(unsigned long long)s.checked,(unsigned long long)s.oldCount,(unsigned long long)s.unreadable];
+ NSString *warning=s.limited?@"\n候选上限或资源限制，首次扫描不完整；请缩小地址范围。":(s.enumerationIncomplete?@"\n内存区域枚举未完成。":@"");
+ return [NSString stringWithFormat:@"%@\n结果 %zu · %@%@\n%@%@\n列表失效 %llu · 写入验证 %llu / 失败 %llu",self.message,mem.hits.size(),self.lastWasFresh?@"新搜":@"筛选",refine,coverage,warning,(unsigned long long)self.lastInvalid,(unsigned long long)s.verified,(unsigned long long)s.failed];
 }
 -(NSString*)selfTest{
  vm_address_t p=0; if(vm_allocate(mach_task_self(),&p,vm_page_size,VM_FLAGS_ANYWHERE)!=KERN_SUCCESS)return @"自检失败：无法分配测试页";
- Value oldv,newv;parse("324478056",Kind::I32,oldv);parse("324478057",Kind::I32,newv);
- Memory tmp;bool ok=Memory::write(p,oldv);
- tmp.fresh(oldv,p,p+vm_page_size);ok=ok&&tmp.hits.size()==1&&tmp.hits[0].address==p;
- ok=ok&&Memory::write(p,newv);tmp.refine(newv,p,p+vm_page_size);ok=ok&&tmp.hits.size()==1;
+ // Reproduce the real interaction: search 100, mutate only one address,
+ // refresh by re-reading without changing candidates, then filter 125.
+ Value oldv,newv;parse("100",Kind::I32,oldv);parse("125",Kind::I32,newv);
+ Memory tmp;uint64_t moving=p+3,unchanged=p+64;
+ bool ok=Memory::write(moving,oldv)&&Memory::write(unchanged,oldv);
+ tmp.fresh(oldv,p,p+vm_page_size);ok=ok&&tmp.hits.size()==2;
+ ok=ok&&Memory::write(moving,newv);
+ uint8_t b[8]{};bool refreshed=Memory::read(moving,b,4)&&matches(b,newv);
+ ok=ok&&refreshed&&tmp.hits.size()==2;
+ tmp.refine(newv,p,p+vm_page_size);ok=ok&&tmp.hits.size()==1&&tmp.hits[0]==moving;
  vm_deallocate(mach_task_self(),p,vm_page_size);
- uint8_t b[8]{}; // no read after deallocation: stale address may be reused by another allocation
- (void)b;
- return ok?@"自检通过：测试页新搜、写入回读、二次筛选均成功":@"自检失败：本游戏进程内存扫描/读写有异常";
+ return ok?@"自检通过：100 → 刷新 → 筛选125，成功保留真实地址（非对齐）":@"自检失败：100→125 搜索/回读/筛选异常";
 }
 @end
 
@@ -177,7 +184,7 @@ JSExportAs(editAll,-(int)editAll:(NSString *)value type:(NSString *)type);
  H5LCRoot *root=[H5LCRoot new];root.view.backgroundColor=UIColor.clearColor;self.win.rootViewController=root;self.win.backgroundColor=UIColor.clearColor;self.win.opaque=NO;
  self.bubble=[self button:@"H5" action:@selector(toggle)];self.bubble.backgroundColor=[UIColor colorWithRed:.10 green:.38 blue:.26 alpha:.93];[root.view addSubview:self.bubble];self.win.bubble=self.bubble;
  self.panel=[UIView new];self.panel.backgroundColor=[UIColor colorWithRed:.06 green:.10 blue:.14 alpha:.97];self.panel.layer.cornerRadius=12;self.panel.clipsToBounds=YES;self.panel.hidden=YES;[root.view addSubview:self.panel];self.win.panel=self.panel;
- UILabel *title=[UILabel new];title.text=@"H5GG · LC 0.1";title.textColor=UIColor.whiteColor;title.font=[UIFont boldSystemFontOfSize:15];title.tag=91;[self.panel addSubview:title];
+ UILabel *title=[UILabel new];title.text=@"H5GG · LC 0.2";title.textColor=UIColor.whiteColor;title.font=[UIFont boldSystemFontOfSize:15];title.tag=91;[self.panel addSubview:title];
  UIButton *close=[self button:@"关闭" action:@selector(toggle)];close.tag=92;[self.panel addSubview:close];
  self.value=[self field:@"" placeholder:@"数值"];self.start=[self field:@"0x0" placeholder:@"起始"];self.end=[self field:@"0x800000000000" placeholder:@"结束"];
  [self.panel addSubview:self.value];[self.panel addSubview:self.start];[self.panel addSubview:self.end];
@@ -199,7 +206,7 @@ JSExportAs(editAll,-(int)editAll:(NSString *)value type:(NSString *)type);
  self.start.frame=CGRectMake(8,69,(w-20)/2,28);self.end.frame=CGRectMake(w/2+2,69,(w-20)/2,28);
  CGFloat bw=(w-24)/4;
  for(NSUInteger i=0;i<self.actions.count;i++)self.actions[i].frame=CGRectMake(8+(i%4)*(bw+3),101+(i/4)*30,bw,27);
- self.status.frame=CGRectMake(8,163,w-16,70);self.table.frame=CGRectMake(8,236,w-16,MAX(0,h-244));
+ self.status.frame=CGRectMake(8,163,w-16,86);self.table.frame=CGRectMake(8,252,w-16,MAX(0,h-260));
 }
 -(void)toggle{
  if(self.open){[self.panel endEditing:YES];self.panel.hidden=YES;self.bubble.hidden=NO;self.open=NO;[self.game makeKeyWindow];}
@@ -217,7 +224,7 @@ JSExportAs(editAll,-(int)editAll:(NSString *)value type:(NSString *)type);
 }
 -(void)fresh{NSString *v=self.value.text,*t=S(names[int(self.chosen)]),*a=self.start.text,*b=self.end.text;[self run:^(H5LCModel*m){[m searchFresh:v type:t from:a to:b];}];}
 -(void)refine{NSString *v=self.value.text,*t=S(names[int(self.chosen)]),*a=self.start.text,*b=self.end.text;[self run:^(H5LCModel*m){if(!m->mem.scanned){m.message=@"请先新搜";return;}[m run:v type:t from:a to:b fresh:NO];}];}
--(void)refresh{[self run:^(H5LCModel*m){m.message=@"重新读取现有地址；不会自动重搜";}];}
+-(void)refresh{[self run:^(H5LCModel*m){m.message=@"已刷新列表；全部候选地址保持不变";}];}
 -(void)clear{[self run:^(H5LCModel*m){[m clearResults];}];}
 -(void)edit{if(!self.selectedAddress){self.status.text=@"请先选中一条结果，再输入新数值";return;}NSString *a=self.selectedAddress,*v=self.value.text,*t=S(names[int(self.chosen)]);[self run:^(H5LCModel*m){[m setValue:a value:v type:t];}];}
 -(void)editAll{

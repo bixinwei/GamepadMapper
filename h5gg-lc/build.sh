@@ -7,7 +7,7 @@ SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 CLANG="$(xcrun --sdk iphoneos --find clang++)"
 mkdir -p dist
 "$CLANG" -target arm64-apple-ios15.0 -isysroot "$SDK" -fobjc-arc -fblocks -std=c++17 -O2 -gline-tables-only -dynamiclib \
- -Wl,-install_name,@rpath/H5GG-LiveContainer.dylib -Wl,-current_version,0.1 -Wl,-compatibility_version,0.1 \
+ -Wl,-install_name,@rpath/H5GG-LiveContainer.dylib -Wl,-current_version,0.2 -Wl,-compatibility_version,0.1 \
  -Wno-deprecated-declarations -framework UIKit -framework Foundation -framework JavaScriptCore -framework QuartzCore -framework CoreGraphics \
  src/H5LC.mm -o dist/H5GG-LiveContainer.dylib
 codesign --force --sign - dist/H5GG-LiveContainer.dylib

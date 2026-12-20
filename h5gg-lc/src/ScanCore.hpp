@@ -10,6 +10,8 @@
 #include <string>
 #include <cstdio>
 #include <type_traits>
+#include <algorithm>
+#include <vector>
 namespace lcscan {
 enum class Kind : uint8_t { I8,U8,I16,U16,I32,U32,I64,U64,F32,F64,Invalid };
 inline constexpr const char *names[]={"I8","U8","I16","U16","I32","U32","I64","U64","F32","F64"};
@@ -71,4 +73,39 @@ inline std::string format(const void* b,Kind k) {
 }
 inline bool contains(uint64_t lo,uint64_t hi,uint64_t p,size_t n){return lo<=p && p<hi && n<=hi-p;}
 inline uint64_t aligned(uint64_t n,size_t step) { if(step==0)return n; auto r=n%step; return r? n+(step-r):n; }
+inline bool integerKind(Kind k){return k>=Kind::I8 && k<=Kind::U64;}
+// Scan integer values at every byte offset (including packed/unaligned fields).
+// Floating-point behavior remains naturally aligned. Return false if collection stops.
+template<class Emit> bool scanChunk(const uint8_t* b,size_t n,uint64_t address,const Value& v,double tolerance,Emit emit) {
+    const size_t len=size(v.type);if(!len||n<len)return true;
+    if(integerKind(v.type)){
+        const uint8_t *p=b,*last=b+n-len;
+        while(p<=last){
+            const auto *m=static_cast<const uint8_t*>(std::memchr(p,v.data[0],size_t(last-p)+1));
+            if(!m)break;
+            if(std::memcmp(m,v.data,len)==0 && !emit(address+uint64_t(m-b)))return false;
+            p=m+1;
+        }
+    }else{
+        for(size_t i=size_t(aligned(address,len)-address);i+len<=n;i+=len)
+            if(matches(b+i,v,tolerance)&&!emit(address+i))return false;
+    }
+    return true;
+}
+// The next chunk overlaps by width-1 bytes for integers, so no address
+// crossing a bulk-read boundary is missed or processed twice.
+template<class Read> void refineAddresses(std::vector<uint64_t>& addresses,const Value& value,uint64_t start,uint64_t end,double tolerance,Read read){
+    const size_t len=size(value.type);size_t kept=0;if(!len)return;
+    for(uint64_t address:addresses){
+        if(!contains(start,end,address,len))continue;
+        uint8_t b[8]{};
+        if(read(address,b,len)&&matches(b,value,tolerance))addresses[kept++]=address;
+    }
+    addresses.resize(kept);
+}
+inline uint64_t nextChunk(uint64_t p,size_t n,Kind k){
+    size_t len=size(k);if(!len||n<len)return p;
+    return p+(integerKind(k)?n-len+1:(n/len)*len);
+}
+
 }
