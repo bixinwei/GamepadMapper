@@ -47,3 +47,8 @@ GMSwipeStep gm_swipe_step(GMPoint from, GMPoint delta, GMRect limits) {
 double gm_tap_deadline(double now, bool fast) { return now + (fast ? 0.0 : 0.030); }
 
 GMPoint gm_rotate180_point(GMPoint p, GMPoint center) { return (GMPoint){2.0*center.x-p.x,2.0*center.y-p.y}; }
+
+GMPoint gm_touch_point(GMPoint p, GMRect window, bool rotate180) {
+    if (!rotate180) return p;
+    return gm_rotate180_point(p,(GMPoint){(window.minX+window.maxX)*0.5,(window.minY+window.maxY)*0.5});
+}

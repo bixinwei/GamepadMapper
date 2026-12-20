@@ -39,17 +39,32 @@ int main(void) {
         while (now+frames*1.0/hz<tap) frames++;
         assert(now+frames*1.0/hz>=tap && (frames==1 || now+(frames-1)*1.0/hz<tap));
     }
-    GMPoint c={400,180}, canonical={100,70};
-    GMPoint visual=gm_rotate180_point(canonical,c);
-    assert(visual.x==700 && visual.y==290);
-    GMPoint restored=gm_rotate180_point(visual,c);
-    assert(restored.x==canonical.x && restored.y==canonical.y);
-    // Non-origin/non-full-screen view, and a dragged mapping saved/reloaded in canonical space.
-    c=(GMPoint){321.5,200.25}; visual=(GMPoint){172.75,330.5};
-    canonical=gm_rotate180_point(visual,c);
-    restored=gm_rotate180_point(canonical,c);
-    assert(fabs(restored.x-visual.x)<1e-9 && fabs(restored.y-visual.y)<1e-9);
+    // A mapping is edited and persisted in visual space, never in dispatch space.
+    GMRect screen={0,0,800,360};
+    GMPoint visual={100,70}, unchanged=gm_touch_point(visual,screen,false);
+    assert(unchanged.x==100 && unchanged.y==70);
+    GMPoint dispatch=gm_touch_point(visual,screen,true);
+    assert(dispatch.x==700 && dispatch.y==290);
+    GMPoint restored=gm_touch_point(dispatch,screen,true);
+    assert(restored.x==visual.x && restored.y==visual.y);
+    // Reversed x and y around actual bounds, including non-zero origin.
+    GMRect offsetScreen={10,20,810,380};
+    dispatch=gm_touch_point((GMPoint){110,90},offsetScreen,true);
+    assert(dispatch.x==710 && dispatch.y==310);
+    // Both endpoints of every stick swipe are inverted, not just the anchor.
     GMPoint right=gm_offset(visual,(GMPoint){1,0},25);
-    assert(right.x>visual.x && right.y==visual.y);
-    puts("PASS: stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity; fast tap deadlines at 30/60/120 Hz; reversible half-turn mapping and visual stick direction");
+    GMPoint up=gm_offset(visual,(GMPoint){0,-1},25);
+    dispatch=gm_touch_point(visual,screen,true);
+    GMPoint dr=gm_touch_point(right,screen,true), du=gm_touch_point(up,screen,true);
+    assert(dr.x==dispatch.x-25 && dr.y==dispatch.y);
+    assert(du.x==dispatch.x && du.y==dispatch.y+25);
+    // The same transformation applies to clipped endpoints and renewed contacts.
+    GMRect swipeLimits=gm_camera_bounds(visual,(GMRect){2,2,798,358},100);
+    step=gm_swipe_step((GMPoint){190,70},(GMPoint){20,0},swipeLimits);
+    GMPoint clipped=gm_touch_point(step.next,screen,true);
+    assert(step.clipped && clipped.x==600 && clipped.y==290);
+    GMPoint continued=gm_offset(visual,step.remaining,1);
+    GMPoint reseeded=gm_touch_point(continued,screen,true);
+    assert(reseeded.x==690 && reseeded.y==290);
+    puts("PASS: stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity; fast tap deadlines at 30/60/120 Hz; touch-only 180-degree mapping, unchanged default, offset bounds, reversed stick and rollover deltas");
 }
