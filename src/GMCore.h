@@ -12,4 +12,6 @@ GMPoint gm_stick(double x, double y, double deadzone, double sensitivity);
 GMPoint gm_offset(GMPoint center, GMPoint delta, double radius);
 bool gm_trigger_pressed(double value, bool wasPressed);
 bool gm_stick_active(GMPoint p);
+// With expire-before-start ordering, a fast tap expires on the next tick.
+double gm_tap_deadline(double now, bool fast);
 #endif

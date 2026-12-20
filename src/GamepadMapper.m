@@ -55,7 +55,7 @@ static NSMutableDictionary *GMParseProfile(id raw) {
         if (!dst) { dst=[@{@"x":@.5,@"y":@.6,@"on":@YES,@"mode":@"tap"} mutableCopy]; p[@"bindings"][k]=dst; }
         for (NSString *axis in @[@"x",@"y"]) if ([entry[axis] isKindOfClass:NSNumber.class]) dst[axis]=@(gm_clamp([entry[axis] doubleValue],.02,.98));
         if ([entry[@"on"] isKindOfClass:NSNumber.class]) dst[@"on"]=@([entry[@"on"] boolValue]);
-        if (!GMStickKey(owner) && [entry[@"mode"] isKindOfClass:NSString.class] && [@[@"tap",@"hold"] containsObject:entry[@"mode"]]) dst[@"mode"]=entry[@"mode"];
+        if (!GMStickKey(owner) && [entry[@"mode"] isKindOfClass:NSString.class] && [@[@"tap",@"fast",@"hold"] containsObject:entry[@"mode"]]) dst[@"mode"]=entry[@"mode"];
     }
     return p;
 }
@@ -215,7 +215,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     }
     _selectionLabel=GMLabel(11); [_panel addSubview:_selectionLabel];
     _selectedEnable=GMButton(@"启/禁",self,@selector(onSelectedEnable)); [_panel addSubview:_selectedEnable];
-    _selectedMode=GMButton(@"点按",self,@selector(onSelectedMode)); [_panel addSubview:_selectedMode];
+    _selectedMode=GMButton(@"点按",self,@selector(onSelectedMode)); _selectedMode.titleLabel.minimumScaleFactor=.5; [_panel addSubview:_selectedMode];
     _selectedDelete=GMButton(@"删除",self,@selector(onSelectedDelete)); [_panel addSubview:_selectedDelete];
     UIButton *export=GMButton(@"导出方案",self,@selector(onExport)); export.tag=211; [_panel addSubview:export];
     UIButton *import=GMButton(@"文件导入",self,@selector(onImport)); import.tag=212; [_panel addSubview:import];
@@ -304,7 +304,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     NSDictionary *binding=selected?self.mapper.profile[@"bindings"][selected]:nil;
     _selectionLabel.text=selected?[NSString stringWithFormat:@"已选 %@",selected]:@"点击选择标记";
     _selectedEnable.enabled=binding!=nil; [_selectedEnable setTitle:[binding[@"on"] boolValue]?@"停用":@"启用" forState:UIControlStateNormal];
-    _selectedMode.enabled=binding!=nil && !GMStickKey(selected); [_selectedMode setTitle:[binding[@"mode"] isEqual:@"hold"]?@"按住":@"点按" forState:UIControlStateNormal];
+    _selectedMode.enabled=binding!=nil && !GMStickKey(selected); [_selectedMode setTitle:[binding[@"mode"] isEqual:@"hold"]?@"按住":([binding[@"mode"] isEqual:@"fast"]?@"极速点按":@"点按") forState:UIControlStateNormal];
     _selectedDelete.enabled=binding!=nil && ![GMKeys() containsObject:selected];
     self.deadLabel.text=[NSString stringWithFormat:@"死区 %.0f%%",[self.mapper.profile[@"deadzone"] doubleValue]*100]; self.deadSlider.value=[self.mapper.profile[@"deadzone"] floatValue];
     self.sensitivityLabel.text=[NSString stringWithFormat:@"灵敏度 %.1f",[self.mapper.profile[@"sensitivity"] doubleValue]]; self.sensitivitySlider.value=[self.mapper.profile[@"sensitivity"] floatValue];
@@ -335,7 +335,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
     if (self.active) [self ensureTop];
-    NSLog(@"[GamepadMapper 0.4] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"[GamepadMapper 0.5] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
 - (void)onInactive:(NSNotification *)n { self.active=NO; self.clock.paused=YES; [self clearInputs]; self.overlayWindow.hidden=YES; }
 - (void)onActive:(NSNotification *)n { self.active=YES; self.lastTick=0; self.clock.paused=NO; self.waitNeutral=YES; [self ensureTop]; }
@@ -433,7 +433,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
     if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
     if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
-    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 0.4] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 0.5] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
 }
 - (void)ensureTop {
     if (!self.active || self.filePicker) return;
@@ -492,7 +492,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 - (void)toggleSelectedMode {
     NSString *key=self.selectedKey; if (!key || GMStickKey(key)) return;
     NSMutableDictionary *b=self.profile[@"bindings"][key]; if (!b) return;
-    b[@"mode"]=[b[@"mode"] isEqual:@"hold"]?@"tap":@"hold"; [self save]; [self.overlay refresh];
+    NSString *mode=b[@"mode"]; b[@"mode"]=[mode isEqual:@"hold"]?@"tap":([mode isEqual:@"fast"]?@"hold":@"fast"); [self save]; [self.overlay refresh];
 }
 - (void)moveBubble:(CGPoint)p save:(BOOL)save {
     CGRect r=self.overlay.bounds; if (CGRectIsEmpty(r)) return;
@@ -581,7 +581,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 0.4\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 0.5\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {
@@ -645,12 +645,14 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     }
     if (changed) { self.inTestDispatch=self.overlay.testing; [self.touch flush]; self.inTestDispatch=NO; }
 }
-- (void)startContact:(NSString *)key point:(CGPoint)point window:(UIWindow *)window tap:(BOOL)tap time:(CFTimeInterval)now {
+- (void)startContact:(NSString *)key point:(CGPoint)point window:(UIWindow *)window mode:(NSString *)mode time:(CFTimeInterval)now {
     if ([self.touch has:key]) {
         [self.touch end:key]; [self.tapDeadlines removeObjectForKey:key];
         self.inTestDispatch=self.overlay.testing; [self.touch flush]; self.inTestDispatch=NO;
     }
-    if ([self.touch begin:key at:point inWindow:window] && tap) self.tapDeadlines[key]=@(now+.030);
+    // Expiry runs before new presses each tick, so a fast tap ends on the next
+    // input frame, after the previous frame has emitted its began event.
+    if ([self.touch begin:key at:point inWindow:window] && ![mode isEqual:@"hold"]) self.tapDeadlines[key]=@(gm_tap_deadline(now,[mode isEqual:@"fast"]));
 }
 - (void)tick:(CADisplayLink *)link {
     if (!self.active || self.filePicker) return;
@@ -674,7 +676,7 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
     [self expireTaps:now];
     if (self.overlay.testing) {
         BOOL pressed=p.buttonA.isPressed;
-        if (pressed && !self.testPressed) { CGPoint center=[self.overlay.testTarget convertPoint:CGPointMake(self.overlay.testTarget.bounds.size.width/2,self.overlay.testTarget.bounds.size.height/2) toView:self.overlayWindow]; [self startContact:@"TEST" point:center window:self.overlayWindow tap:YES time:now]; }
+        if (pressed && !self.testPressed) { CGPoint center=[self.overlay.testTarget convertPoint:CGPointMake(self.overlay.testTarget.bounds.size.width/2,self.overlay.testTarget.bounds.size.height/2) toView:self.overlayWindow]; [self startContact:@"TEST" point:center window:self.overlayWindow mode:([self.profile[@"bindings"][@"A"][@"mode"] isEqual:@"fast"]?@"fast":@"tap") time:now]; }
         self.testPressed=pressed; self.inTestDispatch=YES; [self.touch flush]; self.inTestDispatch=NO; return;
     }
     if (self.overlay.editing || !self.enabled || self.touch.failure) return;
@@ -685,9 +687,9 @@ static UISlider *GMSlider(float min,float max,id target) { UISlider *s=[UISlider
         // Every marker for the same physical key gets its own independent touch identity.
         for (NSString *marker in bindings) {
             if (![GMOwnerForMarker(marker) isEqualToString:k]) continue;
-            BOOL tap=![bindings[marker][@"mode"] isEqual:@"hold"];
-            if (pressed && [self bindingOn:marker]) [self startContact:marker point:[self pointFor:marker] window:w tap:tap time:now];
-            else if (!pressed && !tap) [self.touch end:marker];
+            NSString *mode=bindings[marker][@"mode"];
+            if (pressed && [self bindingOn:marker]) [self startContact:marker point:[self pointFor:marker] window:w mode:mode time:now];
+            else if (!pressed && [mode isEqual:@"hold"]) [self.touch end:marker];
         }
     }
     [self handleStick:@"LS" vector:ls dt:dt]; [self handleStick:@"RS" vector:rs dt:dt];

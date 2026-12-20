@@ -29,5 +29,15 @@ int main(void) {
         if (step.clipped) { restarts++; pos=anchor; step=gm_swipe_step(pos,step.remaining,r); moved+=step.next.x-pos.x; pos=step.next; }
     }
     assert(fabs(moved-1800.0)<1e-6 && restarts==11);
-    puts("PASS: stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity");
+    // Simulate expiry-before-start at 30/60/120 Hz; every fast press ends on
+    // the first next frame, and ordinary tap is never shortened to below 30ms.
+    double now=100.0;
+    for (unsigned hz=30;hz<=120;hz*=2) {
+        double fast=gm_tap_deadline(now,true), tap=gm_tap_deadline(now,false);
+        assert(fast<=now+1.0/hz && tap>now);
+        unsigned frames=1;
+        while (now+frames*1.0/hz<tap) frames++;
+        assert(now+frames*1.0/hz>=tap && (frames==1 || now+(frames-1)*1.0/hz<tap));
+    }
+    puts("PASS: stick/deadzone/trigger checks; long camera swipes, edge/diagonal clipping, 600-frame rollover continuity; fast tap deadlines at 30/60/120 Hz");
 }

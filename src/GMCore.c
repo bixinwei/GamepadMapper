@@ -43,3 +43,5 @@ GMSwipeStep gm_swipe_step(GMPoint from, GMPoint delta, GMRect limits) {
                   gm_clamp(from.y+delta.y*t,limits.minY,limits.maxY)};
     return (GMSwipeStep){next,{delta.x*(1-t),delta.y*(1-t)},t<1.0-1e-9};
 }
+
+double gm_tap_deadline(double now, bool fast) { return now + (fast ? 0.0 : 0.030); }
