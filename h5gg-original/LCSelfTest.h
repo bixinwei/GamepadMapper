@@ -57,6 +57,19 @@ static NSString* LCOriginalSelfTest() {
     bool outside=cd.before==2&&cd.outside==1&&cd.readable==1&&cd.matched==1&&ch.size()==1&&ch[0]==(void*)b;
     if(!(relocation&&inaccessible&&outside))return [NSString stringWithFormat:@"FAIL: diagnostics; relocation=%@; unreadable=%@; excluded=%@",relocation?@"OK":@"FAIL",inaccessible?@"OK":@"FAIL",outside?@"OK":@"FAIL"];
     NSLog(@"PASS: diagnostics actual mapped-memory relocation, unreadable old page and out-of-range candidate removal");
+    LCValueLocks locks;
+    int32_t desired=999; *a=100;*b=200;
+    bool set=locks.set((uint64_t)a,JJ_Search_Type_SInt,&desired) && *a==999 && locks.count()==1;
+    *a=125;locks.tick();
+    bool repeat=*a==999 && *b==200;
+    bool unlock=locks.remove((uint64_t)a);*a=130;locks.tick();unlock=unlock && *a==130 && locks.count()==0;
+    bool setAgain=locks.set((uint64_t)a,JJ_Search_Type_SInt,&desired);
+    bool readOnly=vm_protect(mach_task_self(),base,pg,FALSE,VM_PROT_READ)==KERN_SUCCESS;
+    locks.tick(); bool dropped=locks.count()==0;
+    bool writable=vm_protect(mach_task_self(),base,pg,FALSE,VM_PROT_READ|VM_PROT_WRITE)==KERN_SUCCESS;
+    if(!(set&&repeat&&unlock&&setAgain&&readOnly&&dropped&&writable)) return @"FAIL: per-address lock";
+    NSLog(@"PASS: explicit per-address lock restores overwritten value, leaves other address unchanged, stops on unlock and drops read-only page");
+
 #endif
     return [NSString stringWithFormat:@"%@: original JJMemoryEngine; fresh 100=%@; refresh 125=%@; refine 125=%@; write/readback=%@; range-start=%@; guard page",
             initial&&refresh&&refine&&write&&rangeStart?@"PASS":@"FAIL",
