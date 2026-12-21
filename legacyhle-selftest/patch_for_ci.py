@@ -86,3 +86,25 @@ p.write_text(s.replace(a,a+"""
 p=root/'src/ios_host.rs'
 s=p.read_text().replace('if game.id == "com.gameloft.ZombieInfection" && !game.compatibility {','if game.id == "org.legacyhle.selftest.es1" && game.compatibility {')
 p.write_text(s)
+
+# Reproduce SDL UIKit's reserved object names on a desktop driver.
+p=root/'src/frameworks/opengles/eagl.rs'
+s=p.read_text()
+a='        let gles_ctx = gles_ins.make_current(window);'
+b="""        let mut gles_ctx = gles_ins.make_current(window);
+        #[cfg(target_os="linux")]
+        if std::env::var_os("QA_RESERVED_FBO").is_some() {
+            unsafe {
+                let mut fbo=0;
+                let mut rb=[0u32;2];
+                gles_ctx.GenFramebuffersOES(1,&mut fbo);
+                gles_ctx.GenRenderbuffersOES(2,rb.as_mut_ptr());
+                gles_ctx.BindFramebufferOES(gles11::FRAMEBUFFER_OES,fbo);
+                gles_ctx.BindRenderbufferOES(gles11::RENDERBUFFER_OES,rb[0]);
+                gles_ctx.RenderbufferStorageOES(gles11::RENDERBUFFER_OES,0x8058,480,320);
+                gles_ctx.FramebufferRenderbufferOES(gles11::FRAMEBUFFER_OES,gles11::COLOR_ATTACHMENT0_OES,gles11::RENDERBUFFER_OES,rb[0]);
+                eprintln!("[QA] reserved framebuffer {} renderbuffers {:?}", fbo,rb);
+            }
+        }"""
+assert a in s
+p.write_text(s.replace(a,b))

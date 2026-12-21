@@ -71,7 +71,7 @@ def smoke(root,app,*,device_family='universal'):
         else:
             print(f'Reusing booted QA simulator {udid}',flush=True)
         if existing:sc('terminate',udid,bundle,check=False)
-        cmd(['codesign','--force','--sign','-','--timestamp=none',app])
+        cmd(['codesign','--force','--sign','-','--timestamp=none',app],timeout=420)
         sc('install',udid,app,timeout=240)
         container=pathlib.Path(sc('get_app_container',udid,bundle,'data'))
         docs=container/'Documents';games=docs/'Games';games.mkdir(parents=True,exist_ok=True)

@@ -2,7 +2,7 @@ name: LegacyHLE private guest diagnostic host (Linux)
 on:
   push:
     branches: [legacyhle-selftest]
-    paths: [.github/workflows/legacyhle-desktop-debug.yml, legacyhle-ios/patch_vfp.py, legacyhle-ios/patch_upstream.py]
+    paths: [.github/workflows/legacyhle-desktop-debug.yml, legacyhle-ios/patch_vfp.py, legacyhle-ios/patch_upstream.py, legacyhle-selftest/patch_for_ci.py]
   workflow_dispatch:
 permissions:
   contents: read
@@ -67,6 +67,7 @@ jobs:
           cargo build --locked --bin touchHLE --profile ios-integration --no-default-features --features static,cpu-interpreter
           mkdir -p "$GITHUB_WORKSPACE/diagnostic-host"
           cp target/ios-integration/touchHLE "$GITHUB_WORKSPACE/diagnostic-host/"
+          cp src/frameworks/opengles/gles_guest.rs src/window.rs "$GITHUB_WORKSPACE/diagnostic-host/"
           cp LICENSE NOTICE "$GITHUB_WORKSPACE/diagnostic-host/"
           file "$GITHUB_WORKSPACE/diagnostic-host/touchHLE"
           ldd "$GITHUB_WORKSPACE/diagnostic-host/touchHLE"
