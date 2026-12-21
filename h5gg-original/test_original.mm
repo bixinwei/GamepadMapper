@@ -90,6 +90,75 @@ static bool LCBackgroundFreezeSelfTest() {
     return ok;
 }
 
+#ifdef H5GG_LC_BIG_ENDIAN
+static bool LCBigEndianMappedSelfTest() {
+    // Simulate guest RAM backed by a shared file mapping with a second host alias.
+    // Neither alias has execute permission. A native-endian decoy must be ignored.
+    char name[]="/tmp/h5gg-guest-XXXXXX";
+    int fd=mkstemp(name);
+    if(fd<0) return false;
+    unlink(name);
+    const size_t size=vm_page_size;
+    if(ftruncate(fd,size)!=0){close(fd);return false;}
+    uint8_t* ram=(uint8_t*)mmap(nullptr,size,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+    uint8_t* alias=(uint8_t*)mmap(nullptr,size,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+    close(fd);
+    if(ram==MAP_FAILED || alias==MAP_FAILED) {
+        if(ram!=MAP_FAILED) munmap(ram,size);
+        if(alias!=MAP_FAILED) munmap(alias,size);
+        return false;
+    }
+    uint64_t addr=(uint64_t)(ram+64);
+    const uint8_t original[4]={0,0,0,100},changed[4]={0,0,0,99},restored[4]={0,0,3,231};
+    memcpy(ram+64,original,4);
+    int32_t nativeDecoy=100;memcpy(ram+128,&nativeDecoy,4);
+    const uint8_t floatBE[4]={0x42,0xc8,0,0};memcpy(ram+256,floatBE,4);
+    JJMemoryEngine e(mach_task_self());
+    AddrRange range={(uint64_t)ram,(uint64_t)ram+size};
+    int32_t search[2]={100,100};
+    e.JJScanMemory(range,search,JJ_Search_Type_BESInt);
+    auto found=e.getResults(10);
+    bool ok=found.size()==1 && found[0]==(void*)addr;
+    int32_t read=0;
+    ok=ok && e.JJReadMemory(&read,addr,JJ_Search_Type_BESInt) && read==100;
+    // Guest updates through the alias: same result address must decode as 99.
+    memcpy(alias+64,changed,4);search[0]=search[1]=99;
+    e.JJScanMemory(range,search,JJ_Search_Type_BESInt);
+    found=e.getResults(10);
+    ok=ok && found.size()==1 && found[0]==(void*)addr &&
+        e.JJReadMemory(&read,addr,JJ_Search_Type_BESInt) && read==99;
+    int32_t wanted=999;
+    ok=ok && e.JJWriteAll(&wanted,JJ_Search_Type_BESInt)==1 &&
+        memcmp(alias+64,restored,4)==0 &&
+        e.JJReadMemory(&read,addr,JJ_Search_Type_BESInt) && read==wanted;
+    LCValueLocks locks;
+    ok=ok && locks.set(addr,JJ_Search_Type_BESInt,&wanted);
+    memcpy(alias+64,changed,4);
+    int type=0,desired=0;
+    ok=ok && locks.readActive(addr,type,&read,&desired) &&
+        read==wanted && desired==wanted && type==JJ_Search_Type_BESInt &&
+        memcmp(alias+64,restored,4)==0;
+    locks.remove(addr);
+    JJMemoryEngine fe(mach_task_self());
+    float f[2]={100.0f,100.0f},actual=0;
+    fe.JJScanMemory(range,f,JJ_Search_Type_BEFloat);
+    auto floats=fe.getResults(10);
+    ok=ok && floats.size()==1 && floats[0]==ram+256 &&
+        fe.JJReadMemory(&actual,(uint64_t)(ram+256),JJ_Search_Type_BEFloat) && actual==100.0f;
+    float next=25.5f;
+    const uint8_t newFloat[4]={0x41,0xcc,0,0};
+    ok=ok && fe.JJWriteMemory(ram+256,&next,JJ_Search_Type_BEFloat) &&
+        memcmp(alias+256,newFloat,4)==0;
+    JJMemoryEngine le(mach_task_self());
+    search[0]=search[1]=100;
+    le.JJScanMemory(range,search,JJ_Search_Type_SInt);
+    auto natives=le.getResults(10);
+    ok=ok && natives.size()==1 && natives[0]==ram+128;
+    munmap(alias,size);munmap(ram,size);
+    if(ok) NSLog(@"PASS: shared mapped guest RAM BE search, native decoy rejection, alias update, refine, typed refresh, bulk write, lock and float round trip");
+    return ok;
+}
+#endif
 #endif
 int main() {
     @autoreleasepool {
@@ -99,6 +168,9 @@ int main() {
 #ifdef H5GG_LC_DIAGNOSTICS
         if(!LCAsyncFreezeSelfTest()){puts("FAIL: asynchronous lock timer");return 2;}
         if(!LCBackgroundFreezeSelfTest()){puts("FAIL: background lock lifecycle");return 3;}
+#ifdef H5GG_LC_BIG_ENDIAN
+    if(!LCBigEndianMappedSelfTest()){puts("FAIL: BE mapped memory");return 4;}
+#endif
 #endif
         return 0;
     }

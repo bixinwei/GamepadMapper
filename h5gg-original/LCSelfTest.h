@@ -70,8 +70,33 @@ static NSString* LCOriginalSelfTest() {
     if(!(set&&repeat&&unlock&&setAgain&&readOnly&&dropped&&writable)) return @"FAIL: per-address lock";
     NSLog(@"PASS: explicit per-address lock restores overwritten value, leaves other address unchanged, stops on unlock and drops read-only page");
 
+#ifdef H5GG_LC_BIG_ENDIAN
+    // Run on the actual iPhone as well, independent of the Mac shared-file test.
+    const uint8_t guest100[4]={0,0,0,100},guest99[4]={0,0,0,99},guest999[4]={0,0,3,231};
+    *a=100;*b=0;*c=0;memcpy(b,guest100,4);
+    JJMemoryEngine guest(mach_task_self());
+    target[0]=target[1]=100;guest.JJScanMemory(range,target,JJ_Search_Type_BESInt);
+    auto g=guest.getResults(16);
+    bool be=g.size()==1 && g[0]==(void*)b && guest.JJReadMemory(&live,(uint64_t)b,JJ_Search_Type_BESInt) && live==100;
+    memcpy(b,guest99,4);target[0]=target[1]=99;guest.JJScanMemory(range,target,JJ_Search_Type_BESInt);
+    g=guest.getResults(16);
+    be=be && g.size()==1 && g[0]==(void*)b && guest.JJReadMemory(&live,(uint64_t)b,JJ_Search_Type_BESInt) && live==99;
+    be=be && guest.JJWriteMemory(b,&desired,JJ_Search_Type_BESInt) && memcmp(b,guest999,4)==0 &&
+        locks.set((uint64_t)b,JJ_Search_Type_BESInt,&desired);
+    memcpy(b,guest99,4);locks.tick();
+    be=be && memcmp(b,guest999,4)==0 && locks.remove((uint64_t)b) && *a==100;
+    if(!be) return @"FAIL: BE guest-memory search/refine/read/write/lock";
+    NSLog(@"PASS: BE guest-memory search/refine/read/write/lock on actual process pages");
 #endif
-    return [NSString stringWithFormat:@"%@: original JJMemoryEngine; fresh 100=%@; refresh 125=%@; refine 125=%@; write/readback=%@; range-start=%@; guard page",
+
+#endif
+    return [NSString stringWithFormat:@"%@: original JJMemoryEngine; fresh 100=%@; refresh 125=%@; refine 125=%@; write/readback=%@; range-start=%@; guard page%s",
             initial&&refresh&&refine&&write&&rangeStart?@"PASS":@"FAIL",
-            initial?@"OK":@"FAIL",refresh?@"OK":@"FAIL",refine?@"OK":@"FAIL",write?@"OK":@"FAIL",rangeStart?@"OK":@"FAIL"];
+            initial?@"OK":@"FAIL",refresh?@"OK":@"FAIL",refine?@"OK":@"FAIL",write?@"OK":@"FAIL",rangeStart?@"OK":@"FAIL",
+#ifdef H5GG_LC_BIG_ENDIAN
+            "; BE guest memory PASS"
+#else
+            ""
+#endif
+            ];
 }
