@@ -30,6 +30,7 @@ jobs:
         run: |
           python3 legacyhle-ios/patch_upstream.py upstream
           python3 legacyhle-selftest/patch_for_ci.py upstream
+          python3 legacyhle-selftest/patch_vfp.py upstream
           cd upstream
           # The public iOS snapshot omits two desktop-only text templates.
           mkdir -p touchHLE_apps
@@ -55,6 +56,9 @@ jobs:
             upstream/target
           key: legacyhle-desktop-rust199-b114-${{ github.sha }}
           restore-keys: legacyhle-desktop-rust199-b114-
+      - name: Run ARM scalar register regression tests
+        working-directory: upstream/src/cpu/arm_interpreter
+        run: cargo test legacy_vmov_regression_tests
       - name: Compile portable non-JIT interpreter diagnostic host
         working-directory: upstream
         env:
