@@ -1,0 +1,53 @@
+name: LegacyHLE private guest diagnostic host (Linux)
+on:
+  push:
+    branches: [legacyhle-selftest]
+    paths: [.github/workflows/legacyhle-desktop-debug.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: SomJsA/DeadSpaceLegacy-iOS
+          ref: 53ee7655269ae29628beaff779d50a2c75f2a8e6
+          path: upstream
+          persist-credentials: false
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libasound2-dev libudev-dev libdbus-1-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup default 1.99.0
+      - name: Prepare the exact universal core
+        run: |
+          python3 legacyhle-ios/patch_upstream.py upstream
+          python3 legacyhle-selftest/patch_for_ci.py upstream
+          cd upstream
+          python3 tools/ios-ci/fetch-public.py
+      - name: Compile portable non-JIT interpreter diagnostic host
+        working-directory: upstream
+        env:
+          CARGO_BUILD_JOBS: '2'
+          CMAKE_GENERATOR: Ninja
+        run: |
+          cargo build --locked --bin touchHLE --profile ios-integration --no-default-features --features static,cpu-interpreter
+          mkdir -p "$GITHUB_WORKSPACE/diagnostic-host"
+          cp target/ios-integration/touchHLE "$GITHUB_WORKSPACE/diagnostic-host/"
+          cp LICENSE NOTICE "$GITHUB_WORKSPACE/diagnostic-host/"
+          file "$GITHUB_WORKSPACE/diagnostic-host/touchHLE"
+          ldd "$GITHUB_WORKSPACE/diagnostic-host/touchHLE"
+          sha256sum "$GITHUB_WORKSPACE/diagnostic-host/touchHLE"
+      - name: Upload compiled debugging host only (no user game packages)
+        uses: actions/upload-artifact@v4
+        with:
+          name: LegacyHLE-Linux-diagnostic-host
+          path: diagnostic-host/
+          retention-days: 7
