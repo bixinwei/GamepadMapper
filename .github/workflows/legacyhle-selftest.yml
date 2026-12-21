@@ -2,7 +2,7 @@ name: LegacyHLE iOS Simulator real guest QA
 on:
   push:
     branches: [legacyhle-selftest]
-    paths: [legacyhle-selftest/**, .github/workflows/legacyhle-selftest.yml, legacyhle-ios/**]
+    paths: [legacyhle-selftest/patch_for_ci.py, legacyhle-selftest/simulator_smoke.py, legacyhle-selftest/build_fixtures.py, .github/workflows/legacyhle-selftest.yml, legacyhle-ios/**]
   workflow_dispatch:
 permissions:
   contents: read
@@ -65,7 +65,6 @@ jobs:
         run: |
           export LEGACYHLE_FIXTURE_DIR="$GITHUB_WORKSPACE/selftest-fixtures"
           export PYTHONPATH="$GITHUB_WORKSPACE/selftest-python"
-          echo 'def smoke(root,app,**kw): print("Prepared offline simulator test host")' > tools/ios-ci/simulator_smoke.py
           python3 tools/ios-ci/build.py --stage simulator --device-family universal
       - name: Upload simulator screenshots and logs
         if: always()

@@ -15,7 +15,7 @@ p.write_text(s.replace(a,"""        #[cfg(target_os="linux")]
                     let mut h=h.borrow_mut();
                     if h.len()>=256 {h.pop_front();}
                     h.push_back((pc,insn,self.regs));
-                    if points.contains(&pc) {
+                    if points.contains(&pc) && std::env::var_os("QA_STRINGS").is_none() {
                         for (ip,op,r) in h.iter(){eprintln!("prev {:x} {:x} {:x?}",ip,op,r);}
                         eprintln!("{}",std::backtrace::Backtrace::force_capture());
                     }
@@ -24,8 +24,28 @@ p.write_text(s.replace(a,"""        #[cfg(target_os="linux")]
             if points.contains(&pc) {
                 static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
                 if COUNT.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<300 {
+                    if std::env::var_os("QA_STRINGS").is_some(){
+                        for &v in &self.regs[..4] {
+                            if v>=0x30000000 && v<0x70000000 {
+                                if let Some(buf)=mem.get_bytes_fallible(Ptr::from_bits(v+8), 4) {
+                                    let len=u32::from_le_bytes([buf[0],buf[1],buf[2],buf[3]]);
+                                    if len>0 && len<220 {
+                                        if let Some(bytes)=mem.get_bytes_fallible(Ptr::from_bits(v+12), (len*2) as _) {
+                                            let chars=bytes.chunks_exact(2).map(|a|u16::from_le_bytes([a[0],a[1]])).collect::<Vec<_>>();
+                                            eprintln!("QA string {:x} {:?}",v,String::from_utf16_lossy(&chars));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     eprintln!("[QA ARM] pc={:x} op={:x} pass={} r0..r15={:x?}",pc,insn,self.cond_passed(insn>>28), self.regs);
                 }
             }
         }
 """+a,1))
+p=Path(sys.argv[1])/'src/fs.rs'
+s=p.read_text()
+a='        self.lookup_node_inner(&resolve_path(path, Some(&self.working_directory)))'
+p.write_text(s.replace(a,'''        if path.as_str().to_ascii_lowercase().contains("assetbundle"){eprintln!("QA bundle {}",path.as_str());}
+'''+a))

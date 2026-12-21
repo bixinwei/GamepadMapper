@@ -2,7 +2,7 @@ name: LegacyHLE private guest diagnostic host (Linux)
 on:
   push:
     branches: [legacyhle-selftest]
-    paths: [.github/workflows/legacyhle-desktop-debug.yml, legacyhle-ios/patch_vfp.py, legacyhle-ios/patch_upstream.py, legacyhle-selftest/patch_for_ci.py]
+    paths: [legacyhle-selftest/desktop_trace.py, .github/workflows/legacyhle-desktop-debug.yml, legacyhle-ios/patch_vfp.py, legacyhle-ios/patch_upstream.py, legacyhle-selftest/patch_for_ci.py]
   workflow_dispatch:
 permissions:
   contents: read
