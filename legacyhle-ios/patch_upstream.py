@@ -408,3 +408,40 @@ edit('src/frameworks/opengles/gles_guest.rs',
         with_ctx_and_mem(env, |gles, _mem| unsafe { gles.Clear(mask); });
         return;
     }""")
+
+# File-backed URL requests must use the guest filesystem even when offline.
+url_connection='src/frameworks/foundation/ns_url_connection.rs'
+edit(url_connection, '    cancelled: bool,','    cancelled: bool,\n    local_url: id,')
+edit(url_connection, '        cancelled: false,','        cancelled: false,\n        local_url: nil,')
+edit(url_connection, '    retain(env, delegate);\n    {', '''    let url: id = msg![env; request URL];
+    let is_file: bool = url != nil && msg![env; url isFileURL];
+    if is_file {
+        retain(env, url);
+        env.objc.borrow_mut::<NSURLConnectionHostObject>(this).local_url = url;
+    }
+    retain(env, delegate);
+    {''')
+edit(url_connection, '    notify_delegate_failure(env, this, delegate);', '''    let url=host.local_url;
+    if url!=nil {
+        let path:id=msg![env; url path];
+        let data:id=msg_class![env; NSData dataWithContentsOfFile:path];
+        if data!=nil {
+            let length:u32=msg![env; data length];
+            let response:id=msg_class![env; NSURLResponse alloc];
+            let response:id=msg![env; response initWithURL:url MIMEType:nil expectedContentLength:(length as i32) textEncodingName:nil];
+            autorelease(env,response);
+            ()=msg![env; delegate connection:this didReceiveResponse:response];
+            if !env.objc.borrow::<NSURLConnectionHostObject>(this).cancelled {
+                ()=msg![env; delegate connection:this didReceiveData:data];
+            }
+            if !env.objc.borrow::<NSURLConnectionHostObject>(this).cancelled {
+                ()=msg![env; delegate connectionDidFinishLoading:this];
+            }
+            return;
+        }
+    }
+    notify_delegate_failure(env, this, delegate);''')
+edit(url_connection, '    release(env, delegate);\n    env.objc.dealloc_object', '''    let local_url=env.objc.borrow::<NSURLConnectionHostObject>(this).local_url;
+    release(env,local_url);
+    release(env, delegate);
+    env.objc.dealloc_object''')
