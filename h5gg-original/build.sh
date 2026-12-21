@@ -35,6 +35,7 @@ python3 "$ROOT/h5gg-original/patch82.py" "$SRC"
 python3 "$ROOT/h5gg-original/patch84.py" "$SRC"
 python3 "$ROOT/h5gg-original/patch85.py" "$SRC"
 python3 "$ROOT/h5gg-original/patch86.py" "$SRC"
+python3 "$ROOT/h5gg-original/patch87.py" "$SRC"
 xcrun --sdk macosx clang++ -std=c++14 -O2 "$ROOT/h5gg-original/test_endian.cpp" -o "$OUT/endian-test"
 "$OUT/endian-test" | tee "$OUT/endian-test.log"
 rm "$OUT/endian-test"
@@ -57,7 +58,7 @@ FLAGS=(-target arm64-apple-ios15.0 -isysroot "$SDK" -O2 -fvisibility=hidden -Wno
 "$CLANGXX" "${FLAGS[@]}" -std=gnu++14 -fobjc-arc -fblocks -Wno-deprecated-register -c Tweak.mm -o "$OUT/Tweak.o"
 "$CLANGXX" "${FLAGS[@]}" -std=gnu++14 -c ldid-master/ldid.cpp -o "$OUT/ldid.o"
 "$CLANG" "${FLAGS[@]}" -c ldid-master/lookup2.c -o "$OUT/lookup2.o"
-"$CLANGXX" "${FLAGS[@]}" -dynamiclib -Wl,-install_name,@rpath/H5GG.dylib -Wl,-current_version,8.6 -Wl,-compatibility_version,7.9 \
+"$CLANGXX" "${FLAGS[@]}" -dynamiclib -Wl,-install_name,@rpath/H5GG.dylib -Wl,-current_version,8.7 -Wl,-compatibility_version,7.9 \
  "$OUT/Tweak.o" "$OUT/ldid.o" "$OUT/lookup2.o" \
  -framework UIKit -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -framework JavaScriptCore -framework SystemConfiguration -framework Security -framework WebKit \
  -o "$OUT/H5GG.dylib"
