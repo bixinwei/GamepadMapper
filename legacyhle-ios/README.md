@@ -1,4 +1,4 @@
-# LegacyHLE 1.0.3
+# LegacyHLE 1.0.4
 Independent iOS 32-bit high-level emulator using the exact DeadSpaceLegacy-iOS
 tag `0.92.6R8.6-IAP-b114` / commit
 `53ee7655269ae29628beaff779d50a2c75f2a8e6`. The core, graphics, audio and
@@ -11,7 +11,7 @@ The patch and new code are MPL-2.0. Original author and license notices remain.
 Import a legally obtained unencrypted ARM32 IPA with the native library
 or place it into the app's Files/Games directory. Tap a game to launch.
 Games share the standard per-bundle save directory, touchHLE_sandbox.
-To switch games, close and reopen the host (one real Environment per process).
+Tap X in the upper right to end the current game and return to the library.
 Game-specific settings use the inherited touchHLE_options.txt, including native GameController/SDL mappings and per-bundle orientation. The optional Dead Space translated resource overlay is not mounted in the generic host.
 This is a first universal build, with real-device compatibility unverified.
 ## Build
@@ -24,7 +24,7 @@ LiveContainer). This is not an App Store build.
 ## 1.0.1 diagnostics and compatibility
 - ZIP symbolic links inside the app bundle resolve as bounded virtual aliases, not host file links. Malformed, missing or external targets are skipped with diagnostics.
 - Auto selects a composition/native GLES1 compatibility profile for Zombie Infection; Standard and Compatibility can be manually selected. The SDL video subsystem survives launcher-to-game handoff. Real device behavior is not yet confirmed.
-- Send appears both on the library and guest view. Logs are sanitized and sent to the repository's public Issues. Long-press Send to store a repository-scoped Issues write token in the device Keychain for direct uploads. With no token, Send opens a prefilled issue draft. No secret is compiled into the public IPA. No logs are sent without a Send tap.
+- Diagnostics stay on the device in Documents/host-log.txt.
 
 ## 1.0.2 real-device diagnostics
 - GitHub Issues #2 and #3 confirmed PCM submissions at 0 Hz. Resolve unspecified guest audio rates using valid stream, global, hardware, then 44.1 kHz fallback. The mixer bus path also rejects invalid rates.

@@ -13,7 +13,6 @@ for filename in ['legacy_audio.rs','legacy_archive.rs','legacy_catalog.rs','lega
     shutil.copy2(here/filename,root/'src'/filename)
 edit('src/lib.rs','#[cfg(target_os = "ios")]\nmod ios_landing;',
      '#[cfg(target_os = "ios")]\nmod ios_landing;\nmod legacy_archive;\nmod legacy_audio;\n#[cfg(any(target_os = "ios",test))]\nmod legacy_catalog;\n#[cfg(target_os = "ios")]\nmod legacy_launcher;\n#[cfg(target_os = "ios")]\npub use legacy_launcher::show as show_legacy_launcher;')
-edit('build.rs','println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");','println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");\n        println!("cargo:rustc-link-lib=framework=Security");')
 edit('build.rs','.file("src/ios_landing_bridge.m").file("src/ios_text_bridge.m")',
      '.file("src/ios_landing_bridge.m").file("src/legacy_ui.m").file("src/ios_text_bridge.m")')
 edit('build.rs','rerun_if_changed(&package_root.join("src/ios_landing_bridge.m"));',
@@ -21,9 +20,10 @@ edit('build.rs','rerun_if_changed(&package_root.join("src/ios_landing_bridge.m")
 p=root/'src/ios_host.rs'
 s=p.read_text()
 start=s.index('        let Some(game) = touchHLE::show_ios_launcher(&docs)?')
-end=s.index('        touchHLE::main(args.into_iter())',start)
-s=s[:start]+'''        let Some(game) = touchHLE::show_legacy_launcher(&docs)? else {
-            return Ok(());
+end=s.index('    }));',start)
+s=s[:start]+'''        loop {
+        let Some(game) = touchHLE::show_legacy_launcher(&docs)? else {
+            return Ok::<(), String>(());
         };
         std::env::set_var("TOUCHHLE_USER_DATA_DIR", &docs);
         // Default to the guest's original logical display size. The host's
@@ -38,12 +38,21 @@ s=s[:start]+'''        let Some(game) = touchHLE::show_legacy_launcher(&docs)? e
         }
         eprintln!("[LegacyHLE] starting guest CPU and renderer");
         unsafe { touchhle_ios_audio_begin() };
+        let result = touchHLE::main(args.into_iter());
+        unsafe { touchhle_ios_audio_end() };
+        drop(game);
+        if let Err(error) = result {
+            eprintln!("[LegacyHLE] launch failed: {error}");
+        }
+        eprintln!("[LegacyHLE] returning to library");
+        }
 '''+s[end:]
 # Simplify launcher setup instructions without altering upstream host resources.
 start=s.index('        Ok(mut file) => file.write_all(b"Tap Play')
 end=s.index('        Err(error) if error.kind()',start)
-s=s[:start]+'''        Ok(mut file) => file.write_all(b"LegacyHLE: Import an unencrypted 32-bit iOS IPA in the app or copy it into Documents/Games. Tap a game to launch. Saves: touchHLE_sandbox. Per-game options: touchHLE_options.txt. Diagnostics: host-log.txt. To switch games after a run, close and reopen LegacyHLE.").map_err(|e| e.to_string())?,
+s=s[:start]+'''        Ok(mut file) => file.write_all(b"LegacyHLE: Import an unencrypted 32-bit iOS IPA in the app or copy it into Documents/Games. Tap a game to launch. Saves: touchHLE_sandbox. Per-game options: touchHLE_options.txt. Diagnostics: host-log.txt. Tap X to end a game and return to the library.").map_err(|e| e.to_string())?,
 '''+s[end:]
+s=s.replace('    unsafe { touchhle_ios_audio_end() };\n    let code', '    if outcome.is_err() { unsafe { touchhle_ios_audio_end() }; }\n    let code')
 s=s.replace('Dead Space Mobile HLE host /','LegacyHLE /').replace('b"DSNoJITHost\\0"','b"LegacyHLE\\0"')
 p.write_text(s)
 # UIKit scene orientation follows the selected guest, not the original game's
@@ -75,7 +84,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.3'").replace("BUILD='114'","BUILD='4'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.4'").replace("BUILD='114'","BUILD='5'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -91,7 +100,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.3','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.4','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 
@@ -130,8 +139,8 @@ assert "Zip { zip, bundle_path }" not in s
 p.write_text(s)
 edit('src/window.rs','            crate::ios_landing::sync_guest_window(&window);',
      """            crate::ios_landing::sync_guest_window(&window);
-            extern "C" { fn legacy_log_attach(window: *mut sdl2_sys::SDL_Window); }
-            unsafe { legacy_log_attach(window.raw()); }
+            extern "C" { fn legacy_close_attach(window: *mut sdl2_sys::SDL_Window); }
+            unsafe { legacy_close_attach(window.raw()); }
             eprintln!("[LegacyHLE] guest window ready {:?} drawable {:?}", window.size(),window.drawable_size());""")
 
 # Fix the 0 Hz stream reported on real hardware (Issues #2 and #3).
@@ -192,3 +201,72 @@ edit('src/frameworks/audio_toolbox/audio_unit.rs',
 import subprocess
 subprocess.run([sys.executable,str(here/"patch_vfp.py"),str(root)],check=True)
 subprocess.run([sys.executable,str(here/"patch_present.py"),str(root)],check=True)
+
+# Dispatch application termination on the guest main thread. Only the
+# scheduler owns the suspended stack and may drop the environment.
+edit('src/frameworks/uikit/ui_application.rs',
+     'pub(super) fn exit(env: &mut Environment) {',
+     """pub(super) fn exit(env: &mut Environment) {
+    notify_termination(env);
+    std::process::exit(0);
+}
+
+pub(super) fn notify_termination(env: &mut Environment) {""")
+edit('src/frameworks/uikit/ui_application.rs',
+     '    std::process::exit(0);\n}\n\nconst UIApplicationDidFinishLaunchingNotification:',
+     '}\n\nconst UIApplicationDidFinishLaunchingNotification:')
+edit('src/frameworks/uikit.rs',
+     '        let Some(event) = env.window_mut().pop_event() else {',
+     """        #[cfg(target_os = "ios")]
+        if env.current_thread == 0 && crate::legacy_launcher::take_stop_request() {
+            ui_application::notify_termination(env);
+            crate::legacy_launcher::finish_stop();
+            env.yield_thread(crate::environment::ThreadBlock::NotBlocked);
+            return None;
+        }
+        let Some(event) = env.window_mut().pop_event() else {""")
+edit('src/environment.rs',
+     '        let mut stepping = false;\n        loop {',
+     """        let mut stepping = false;
+        #[cfg(target_os = "ios")]
+        let mut close_deadline = None;
+        loop {""")
+edit('src/environment.rs',
+     """            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                // To maintain responsiveness when moving the window and so on,""",
+     """            #[cfg(target_os = "ios")]
+            {
+                if crate::legacy_launcher::stop_pending() && close_deadline.is_none() {
+                    close_deadline = Some(Instant::now() + std::time::Duration::from_secs(5));
+                }
+                if crate::legacy_launcher::stop_ready()
+                    || close_deadline.is_some_and(|deadline| Instant::now() >= deadline)
+                {
+                    let current = self.current_thread;
+                    self.threads[current].host_context = old_context;
+                    return;
+                }
+            }
+
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                // To maintain responsiveness when moving the window and so on,""")
+
+# The game uses a screen-sized drawable underneath UIKit overlay layers.
+# Both the compositor and EAGL must agree on which layer owns the swap.
+edit('src/frameworks/core_animation/ca_eagl_layer.rs',
+     '    let mut layer: id = msg![env; top_window layer];',
+     """    let mut layer: id = msg![env; top_window layer];
+    if env.bundle.bundle_identifier() == "com.gameloft.ZombieInfection" {
+        let class: Class = msg_class![env; CAEAGLLayer class];
+        let mut pending = vec![layer];
+        while let Some(candidate) = pending.pop() {
+            let host: &CALayerHostObject = env.objc.borrow(candidate);
+            if host.hidden || host.opacity <= 0.0 { continue; }
+            pending.extend(host.sublayers.iter().copied());
+            let size = host.bounds.size;
+            if size.width == 320.0 && size.height == 480.0
+                && msg![env; candidate isKindOfClass:class] {
+                return candidate;
+            }
+        }
+    }""")
