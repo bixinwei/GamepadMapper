@@ -80,7 +80,7 @@ pub fn show(documents:&Path)->Result<Option<Launch>,String> {
             let result=job.take().unwrap().join().unwrap_or_else(|_|Err("Could not read IPA".into()));
             match result {
                 Ok(game) if selecting=>{
-                    let compatibility=mode==2 || (mode==0 && game.id.eq_ignore_ascii_case("com.gameloft.ZombieInfection"));
+                    let compatibility=mode==2 || (mode==0 && (game.id.eq_ignore_ascii_case("com.gameloft.ZombieInfection") || game.id.eq_ignore_ascii_case("jp.co.capcom.biovscn")));
                     let offset=std::fs::metadata(documents.join("host-log.txt")).map(|m|m.len()).unwrap_or(0);
                     let report=serde_json::json!({"title":game.title,"id":game.id,"version":game.version,"orientation":game.orientation,
                         "compatibility":compatibility,"mode":mode,"log_offset":offset});

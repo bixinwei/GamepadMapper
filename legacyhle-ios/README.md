@@ -1,4 +1,4 @@
-# LegacyHLE 1.0.2
+# LegacyHLE 1.0.3
 Independent iOS 32-bit high-level emulator using the exact DeadSpaceLegacy-iOS
 tag `0.92.6R8.6-IAP-b114` / commit
 `53ee7655269ae29628beaff779d50a2c75f2a8e6`. The core, graphics, audio and
@@ -30,3 +30,10 @@ LiveContainer). This is not an App Store build.
 - GitHub Issues #2 and #3 confirmed PCM submissions at 0 Hz. Resolve unspecified guest audio rates using valid stream, global, hardware, then 44.1 kHz fallback. The mixer bus path also rejects invalid rates.
 - Preserve the selected game identity, profile and log starting offset. Report the current-process EAGL present count and important first/last startup, graphics, audio and error breadcrumbs even when the draft URL must be compact.
 - This fixes a verified invalid-rate code path, but is not a claim that every black screen is resolved.
+
+## 1.0.3 ARM VFP correctness
+- Correct core-register transfers to and from odd-numbered floating-point registers. The original decoder incorrectly treated the low single-register index bit as an opcode bit.
+- Restrict the NEON 32-bit lane fallback to its own coprocessor encoding.
+- Add regression tests covering all 32 single registers and the scalar color conversion sequence.
+- Isolate the fixed-function presenter from guest multitexture state, preserving active server/client texture units, auxiliary enables and the original unit-zero binding. Preserve original GL_FIXED array types in GL2 state queries.
+- Auto selects composition for Resident Evil VS Mercenaries (Chinese bundle) and Zombie Infection. Compatibility no longer forces a single native GLES1 driver; the normal renderer negotiation is retained.

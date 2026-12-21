@@ -35,7 +35,6 @@ s=s[:start]+'''        let Some(game) = touchHLE::show_legacy_launcher(&docs)? e
         eprintln!("[LegacyHLE] bundle={} compatibility={}",game.id, game.compatibility);
         if game.compatibility {
             args.push("--force-composition".to_owned());
-            args.push("--gles1=gles1_native".to_owned());
         }
         eprintln!("[LegacyHLE] starting guest CPU and renderer");
         unsafe { touchhle_ios_audio_begin() };
@@ -76,7 +75,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.2'").replace("BUILD='114'","BUILD='3'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.3'").replace("BUILD='114'","BUILD='4'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -92,7 +91,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.2','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.3','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 
@@ -188,3 +187,8 @@ edit('src/frameworks/audio_toolbox/audio_unit.rs',
                 fmt.sample_rate = rate;
             }
             v.push((*bus_id, cb, src, last, fmt));""")
+
+# Architectural correction to the upstream ARM interpreter.
+import subprocess
+subprocess.run([sys.executable,str(here/"patch_vfp.py"),str(root)],check=True)
+subprocess.run([sys.executable,str(here/"patch_present.py"),str(root)],check=True)

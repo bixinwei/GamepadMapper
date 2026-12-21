@@ -49,6 +49,9 @@ jobs:
           EOF
           set -o pipefail
           cargo test --manifest-path catalog-test/Cargo.toml | tee catalog-test.log
+      - name: Test the ARM interpreter register transfers
+        working-directory: upstream/src/cpu/arm_interpreter
+        run: cargo test legacy_vmov_regression_tests
       - name: Build native universal iPhone and iPad IPA
         working-directory: upstream
         run: python3 tools/ios-ci/build.py --stage device-host --device-family universal

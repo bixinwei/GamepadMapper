@@ -59,7 +59,7 @@ static NSString *ReportBody(BOOL compact,NSUInteger budget) {
     NSString *identity=ReportHead([game[@"id"] description]?:@"Unknown",120);
     NSString *version=ReportHead([game[@"version"] description]?:@"?",32);
     NSString *orientation=ReportHead([game[@"orientation"] description]?:@"?",24);
-    NSString *header=[NSString stringWithFormat:@"LegacyHLE 1.0.2 | iOS %@\nGame: %@ (%@) %@\nProfile: %@; orientation=%@; current-process present calls=%llu\n",
+    NSString *header=[NSString stringWithFormat:@"LegacyHLE 1.0.3 | iOS %@\nGame: %@ (%@) %@\nProfile: %@; orientation=%@; current-process present calls=%llu\n",
         UIDevice.currentDevice.systemVersion,name,identity,version,
         [game[@"compatibility"] boolValue]?@"Compatibility":@"Standard",orientation,(unsigned long long)legacy_guest_frame_count()];
     header=ReportSanitize(header);
@@ -182,7 +182,7 @@ static BOOL SaveReportToken(NSString *token) {
     NSURLComponents *c=[NSURLComponents componentsWithString:ReportWeb];
     for(NSInteger budget=1900;budget>=300;budget-=200) {
         NSString *body=ReportBody(YES,(NSUInteger)budget);
-        c.queryItems=@[[NSURLQueryItem queryItemWithName:@"title" value:@"LegacyHLE 1.0.2 diagnostic"],[NSURLQueryItem queryItemWithName:@"body" value:body]];
+        c.queryItems=@[[NSURLQueryItem queryItemWithName:@"title" value:@"LegacyHLE 1.0.3 diagnostic"],[NSURLQueryItem queryItemWithName:@"body" value:body]];
         if(c.URL.absoluteString.length<=6500)break;
     }
     [UIApplication.sharedApplication openURL:c.URL options:@{} completionHandler:^(BOOL ok){
@@ -200,7 +200,7 @@ static BOOL SaveReportToken(NSString *token) {
     [req setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
     [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    req.HTTPBody=[NSJSONSerialization dataWithJSONObject:@{@"title":@"LegacyHLE 1.0.2 diagnostic",@"body":body} options:0 error:nil];
+    req.HTTPBody=[NSJSONSerialization dataWithJSONObject:@{@"title":@"LegacyHLE 1.0.3 diagnostic",@"body":body} options:0 error:nil];
     NSURLSessionDataTask *task=[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){
         NSInteger code=[(NSHTTPURLResponse *)response statusCode];
         dispatch_async(dispatch_get_main_queue(),^{
