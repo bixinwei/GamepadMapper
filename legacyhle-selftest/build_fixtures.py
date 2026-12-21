@@ -19,8 +19,15 @@ for api in (1,2):
     subprocess.run(compile_args,check=True)
     # Invoke the SDK's own multiplatform legacy Apple ld directly rather than
     # modern Xcode's ld (which dropped 32-bit iOS support).
+    # The SDK ships the 32-bit startup object. It provides the lazy dyld
+    # binding helper and the actual LC_UNIXTHREAD entry point.
+    crt=sdk/'usr/lib/crt1.o'
+    if not crt.is_file():
+        print('available startup objects:',list(sdk.rglob('crt1*.o')),flush=True)
+        crt=next(iter(sdk.rglob('crt1*.o')),None)
+    assert crt and crt.is_file(), 'SDK startup object missing'
     link_args=[str(ld),'-arch','armv7','-iphoneos_version_min','3.0','-syslibroot',str(sdk),
-               '-e','_main','-o',str(binary),str(obj),'-L'+str(sdk/'usr/lib'),'-lSystem','-lobjc',
+               '-o',str(binary),str(crt),str(obj),'-L'+str(sdk/'usr/lib'),'-lSystem','-lobjc',
                '-F'+str(sdk/'System/Library/Frameworks')]
     for name in ['Foundation','UIKit','QuartzCore','OpenGLES','AudioToolbox','CoreFoundation','CoreGraphics']:
         link_args+=['-framework',name]
