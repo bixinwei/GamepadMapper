@@ -43,6 +43,16 @@ jobs:
           python3 legacyhle-selftest/patch_for_ci.py upstream
           cd upstream
           python3 tools/ios-ci/fetch-public.py
+      - name: Restore previous simulator build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            upstream/apple-target
+          key: legacyhle-sim-${{ runner.os }}-${{ runner.arch }}-rust199-b114-${{ github.sha }}
+          restore-keys: |
+            legacyhle-sim-${{ runner.os }}-${{ runner.arch }}-rust199-b114-
       - name: Build and run actual iOS Simulator guest cases
         working-directory: upstream
         run: |
@@ -61,3 +71,12 @@ jobs:
             selftest-fixtures/*.ipa
           if-no-files-found: warn
           retention-days: 14
+      - name: Save simulator build cache
+        if: always() && hashFiles('upstream/apple-target/aarch64-apple-ios-sim/ios-integration/touchHLE') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            upstream/apple-target
+          key: legacyhle-sim-${{ runner.os }}-${{ runner.arch }}-rust199-b114-${{ github.sha }}

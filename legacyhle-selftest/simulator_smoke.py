@@ -1,5 +1,5 @@
 """Run the actual universal HLE app and our original 32-bit fixtures on iOS Simulator."""
-import json, os, pathlib, plistlib, shutil, subprocess, time, traceback
+import json, os, pathlib, plistlib, re, shutil, subprocess, time, traceback
 from package_host import output_directory
 
 def cmd(args, *, env=None, check=True, timeout=180):
@@ -40,8 +40,13 @@ def smoke(root,app,*,device_family='universal'):
                 choices.append((version,d['name'],d['deviceTypeIdentifier'],runtime['identifier']))
     if not choices:raise RuntimeError('No usable iPhone simulator runtime on runner')
     version,name,typ,runtime=sorted(choices,reverse=True)[0]
-    udid=cmd(['xcrun','simctl','create','LegacyHLE-Automated-QA',typ,runtime])
-    results={'simulator':name,'runtime':'.'.join(map(str,version)),'bundle_id':bundle,
+    # Reuse an existing dedicated QA simulator when the same Mac is available.
+    # Never borrow or shut down the user's unrelated devices.
+    existing=next((d for d in simlist.get(runtime,[]) if d.get('name')=='LegacyHLE-Automated-QA' and d.get('isAvailable',True)),None)
+    udid=existing['udid'] if existing else cmd(['xcrun','simctl','create','LegacyHLE-Automated-QA',typ,runtime])
+    was_booted=bool(existing and existing.get('state')=='Booted')
+    keep_simulator=os.environ.get('LEGACYHLE_QA_KEEP_SIMULATOR','1')=='1'
+    results={'simulator':name,'runtime':'.'.join(map(str,version)),'bundle_id':bundle,'simulator_udid':udid,'reused_simulator':bool(existing),'already_booted':was_booted,'keep_booted':keep_simulator,
              'fixture_kind':'original ARMv7 graphics and AudioUnit callback, no commercial game data','tests':[]}
     beginning=time.time()
     fixture_dir=pathlib.Path(os.environ['LEGACYHLE_FIXTURE_DIR'])
@@ -49,7 +54,12 @@ def smoke(root,app,*,device_family='universal'):
     def record():
         (evidence/'result.json').write_text(json.dumps(results,indent=2,ensure_ascii=False)+'\n')
     try:
-        sc('boot',udid,timeout=240);sc('bootstatus',udid,'-b',timeout=240)
+        if not was_booted:
+            sc('boot',udid,timeout=240)
+            sc('bootstatus',udid,'-b',timeout=240)
+        else:
+            print(f'Reusing booted QA simulator {udid}',flush=True)
+        sc('terminate',udid,bundle,check=False)
         cmd(['codesign','--force','--sign','-','--timestamp=none',app])
         sc('install',udid,app,timeout=240)
         container=pathlib.Path(sc('get_app_container',udid,bundle,'data'))
@@ -78,7 +88,8 @@ def smoke(root,app,*,device_family='universal'):
                     t=''
                     while time.monotonic()<deadline:
                         t=log.read_text(errors='replace') if log.exists() else ''
-                        if '[SELFTEST] frame=30 presented=1' in t and '[SELFTEST] audio callbacks=32' in t:break
+                        if ('[SELFTEST] frame=30 presented=1' in t and '[SELFTEST] audio callbacks=32' in t
+                            and re.search(r'\[SELFTEST AUDIO\].*consumed_buffers=[1-9]\d*',t)):break
                         if '[IOSHost] core failed:' in t or 'panicked at' in t:break
                         time.sleep(2)
                     t=log.read_text(errors='replace') if log.exists() else ''
@@ -89,12 +100,14 @@ def smoke(root,app,*,device_family='universal'):
                     result['guest_first_present']='[SELFTEST] frame=1 presented=1' in t
                     result['guest_30_present']='[SELFTEST] frame=30 presented=1' in t
                     result['audio_callback']='[SELFTEST] audio callbacks=' in t
-                    import re
-                    result['valid_pcm']=bool(re.search(r'\[DSaudio\].*hz=[1-9]\d* non_silent=true',t))
-                    result['openal_playing']='playing=true' in t
+                    result['audio_setup']='[SELFTEST] audio setup=0,0,0,0,0' in t
+                    result['valid_pcm']=bool(re.search(r'\[SELFTEST AUDIO\].*bytes=[1-9]\d* hz=[1-9]\d* non_silent=true',t))
+                    result['openal_playing']=bool(re.search(r'\[SELFTEST AUDIO\].*playing=true al_error=0',t))
+                    result['consumed_buffers']=bool(re.search(r'\[SELFTEST AUDIO\].*consumed_buffers=[1-9]\d*',t))
+                    result['output_device']='openal_context=ready output=device' in t
                     result['panic']='panicked at' in t or '[IOSHost] core failed:' in t
                     result['passed']=all([result['arm_guest_started'],result['guest_first_present'],
-                        result['guest_30_present'],result['pixels']['all_four_colors'],result['audio_callback'],result['valid_pcm'],result['openal_playing'],not result['panic']])
+                        result['guest_30_present'],result['pixels']['all_four_colors'],result['audio_setup'],result['audio_callback'],result['valid_pcm'],result['openal_playing'],result['consumed_buffers'],result['output_device'],not result['panic']])
                     print(f'=== {key} ===\n{json.dumps(result,ensure_ascii=False)}\n{t[-12000:]}\n',flush=True)
                 except Exception as ex:
                     result['error']=str(ex);result['passed']=False
@@ -113,5 +126,8 @@ def smoke(root,app,*,device_family='universal'):
         record()
         for p in (pathlib.Path.home()/'Library/Logs/DiagnosticReports').glob('LegacyHLE*.ips'):
             if p.stat().st_mtime>=beginning-1:shutil.copy2(p,evidence/p.name)
-        sc('shutdown',udid,check=False)
-        sc('delete',udid,check=False)
+        if not keep_simulator:
+            sc('shutdown',udid,check=False)
+            sc('delete',udid,check=False)
+        else:
+            print(f'Keeping dedicated QA simulator booted: {udid}. A transient hosted VM still expires at job end.',flush=True)

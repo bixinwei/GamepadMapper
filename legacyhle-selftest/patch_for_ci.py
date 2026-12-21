@@ -27,3 +27,42 @@ a='                        mode=unsafe{legacy_ui_mode(window.raw())};'
 assert s.count(a)==1;s=s.replace(a,'                        mode=if automated {ci_mode} else {unsafe{legacy_ui_mode(window.raw())}};')
 p.write_text(s)
 shutil.copy2(pathlib.Path(__file__).resolve().parent/'simulator_smoke.py',root/'tools/ios-ci/simulator_smoke.py')
+
+# The inherited RemoteIO callback can be routed through a mixer input bus.
+# The normal unit-level output_metrics never sees those samples. Add a
+# test-only observation after actual buffer submission and playback.
+p=root/'src/frameworks/audio_toolbox/audio_unit.rs'
+s=p.read_text()
+a="""        if queued.saturating_sub(processed) > AUDIO_RENDER_TARGET_DEPTH {"""
+b="""        if processed > 0 {
+            static CONSUMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !CONSUMED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!("[SELFTEST AUDIO] bus={} consumed_buffers={}", bus_id, processed);
+            }
+        }
+        if queued.saturating_sub(processed) > AUDIO_RENDER_TARGET_DEPTH {"""
+assert s.count(a)==1;s=s.replace(a,b)
+a="""                    if state != AL_PLAYING {
+                        context.SourcePlay(al_source);
+                    }
+                }
+            }
+
+            env.mem.free(action_flags.cast_void());"""
+b="""                    if state != AL_PLAYING {
+                        context.SourcePlay(al_source);
+                    }
+                    static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        context.GetSourcei(al_source, AL_SOURCE_STATE, &mut state);
+                        let hz = fmt.sample_rate as i32;
+                        let error = context.GetError();
+                        eprintln!("[SELFTEST AUDIO] bus={} bytes={} hz={} non_silent={} playing={} al_error={}",
+                            bus_id, processed.len(), hz, processed.iter().any(|&x| x != 0), state == AL_PLAYING, error);
+                    }
+                }
+            }
+
+            env.mem.free(action_flags.cast_void());"""
+assert s.count(a)==1;s=s.replace(a,b)
+p.write_text(s)
