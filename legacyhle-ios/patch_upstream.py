@@ -30,8 +30,7 @@ s=s[:start]+'''        let Some(game) = touchHLE::show_legacy_launcher(&docs)? e
         std::env::set_var("LEGACYHLE_GUEST_ORIENTATION", game.orientation);
         std::env::set_var("TOUCHHLE_IOS_DISPLAY", "0");
         eprintln!("[LegacyHLE] attempting guest {}", game.path.display());
-        let mut args = vec!["LegacyHLE".to_owned(),game.path.to_string_lossy().into_owned()];
-        if game.orientation == "landscape" { args.push("--landscape-left".to_owned()); }
+        let args = vec!["LegacyHLE".to_owned(),game.path.to_string_lossy().into_owned()];
         unsafe { touchhle_ios_audio_begin() };
 '''+s[end:]
 # Simplify launcher setup instructions without altering upstream host resources.
@@ -46,11 +45,27 @@ p.write_text(s)
 edit('src/ios_landing_bridge.m','NSUInteger touchhle_ios_host_orientation_mask(UIWindowScene *scene) {',
      '''NSUInteger touchhle_ios_host_orientation_mask(UIWindowScene *scene) {
     const char *legacy = getenv("LEGACYHLE_GUEST_ORIENTATION");
-    if (legacy && strcmp(legacy,"landscape")==0) return UIInterfaceOrientationMaskLandscape;
-    if (legacy && strcmp(legacy,"portrait")==0) return UIInterfaceOrientationMaskPortrait;
+    if (!legacy) return UIInterfaceOrientationMaskAllButUpsideDown;
+    // SDL changes this hint for each guest, including options from the
+    // upstream and user per-bundle files. Do not force the launcher's guess
+    // after the guest has determined its actual orientation.
+    const char *hint=SDL_GetHint("SDL_IOS_ORIENTATIONS");
+    if (hint && *hint) {
+        NSUInteger mask=0;
+        if (strstr(hint,"LandscapeLeft")) mask|=UIInterfaceOrientationMaskLandscapeLeft;
+        if (strstr(hint,"LandscapeRight")) mask|=UIInterfaceOrientationMaskLandscapeRight;
+        if (strstr(hint,"PortraitUpsideDown")) mask|=UIInterfaceOrientationMaskPortraitUpsideDown;
+        if (strcmp(hint,"Portrait")==0 || strstr(hint,"Portrait ") || strstr(hint," Portrait")) mask|=UIInterfaceOrientationMaskPortrait;
+        if (mask) return mask;
+    }
+    if (strcmp(legacy,"landscape")==0) return UIInterfaceOrientationMaskLandscape;
     return UIInterfaceOrientationMaskAllButUpsideDown;
 }
 static NSUInteger touchhle_unused_ds_host_orientation_mask(UIWindowScene *scene) {''')
+# Avoid embedding the game's optional translated binary overlay in the
+# universal distribution. Keep the interpreter and general framework patches.
+edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundle_id);',
+     '            // LegacyHLE: use original data supplied by the imported IPA.')
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()

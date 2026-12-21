@@ -12,7 +12,7 @@ Import a legally obtained unencrypted ARM32 IPA with the native library
 or place it into the app's Files/Games directory. Tap a game to launch.
 Games share the standard per-bundle save directory, touchHLE_sandbox.
 To switch games, close and reopen the host (one real Environment per process).
-Game-specific settings use the inherited touchHLE_options.txt.
+Game-specific settings use the inherited touchHLE_options.txt, including native GameController/SDL mappings and per-bundle orientation. The optional Dead Space translated resource overlay is not mounted in the generic host.
 This is a first universal build, with real-device compatibility unverified.
 ## Build
 The GitHub Actions job checks out the pinned source, applies patch_upstream.py,

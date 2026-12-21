@@ -104,7 +104,7 @@ pub fn inspect(path: &Path, verify: bool) -> Result<Game,String> {
     let portrait=orientations.is_some_and(|a|a.iter().any(|v|v.as_string()==Some("UIInterfaceOrientationPortrait")));
     let landscape=orientations.is_some_and(|a|a.iter().any(|v|v.as_string().is_some_and(|s|s.contains("Landscape"))));
     let old=string(dict,"UIInterfaceOrientation").unwrap_or_default();
-    let orientation=if !portrait && (landscape || old.contains("Landscape")) {"landscape"} else {"portrait"};
+    let orientation=if !portrait && (landscape || old.contains("Landscape")) {"landscape"} else if portrait || old.contains("Portrait") {"portrait"} else {"auto"};
     if verify {
         let mut executable=Vec::new();
         let f=z.by_name(&format!("{prefix}/{exe}")).map_err(|e|e.to_string())?;
@@ -154,7 +154,13 @@ pub fn import(path:&Path,dir:&Path)->Result<Game,String> {
             match fs::hard_link(&tmp,&target) {
                 Ok(())=>{checked.path=target;return Ok(checked);}
                 Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>continue,
-                Err(e)=>return Err(e.to_string()),
+                Err(e)=>{
+                    let unique=dir.join(format!("{safe}-{}.ipa",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+                    if unique.exists(){return Err(e.to_string());}
+                    fs::rename(&tmp,&unique).map_err(|e|e.to_string())?;
+                    checked.path=unique;
+                    return Ok(checked);
+                },
             }
         }
         Err("Too many files with the same name".into())
