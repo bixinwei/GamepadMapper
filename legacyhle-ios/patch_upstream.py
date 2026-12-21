@@ -166,7 +166,10 @@ edit('src/frameworks/audio_toolbox/audio_unit.rs',
         log_once!("render_audio_unit: skipped (started=false)");""",
      """    if stream_format.sample_rate != sample_rate {
         let previous_rate = stream_format.sample_rate;
-        log_once!("[LegacyHLE] audio rate resolved: {} -> {} Hz", previous_rate, sample_rate);
+        static REPORTED_RATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !REPORTED_RATE.swap(true,std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("[LegacyHLE] audio rate resolved: {} -> {} Hz", previous_rate, sample_rate);
+        }
         stream_format.sample_rate = sample_rate;
     }
     if !started {
@@ -178,7 +181,10 @@ edit('src/frameworks/audio_toolbox/audio_unit.rs',
             let rate = crate::legacy_audio::effective_rate(&[fmt.sample_rate, obj.global_stream_format.sample_rate, hardware_sr]);
             if fmt.sample_rate != rate {
                 let previous_rate = fmt.sample_rate;
-                log_once!("[LegacyHLE] mixer bus rate resolved: {} -> {} Hz", previous_rate, rate);
+                static REPORTED_BUS_RATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !REPORTED_BUS_RATE.swap(true,std::sync::atomic::Ordering::Relaxed) {
+                    eprintln!("[LegacyHLE] mixer bus rate resolved: {} -> {} Hz", previous_rate, rate);
+                }
                 fmt.sample_rate = rate;
             }
             v.push((*bus_id, cb, src, last, fmt));""")
