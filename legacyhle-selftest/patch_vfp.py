@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Correct architectural VMOV scalar lane decoding in the b114 interpreter."""
+"""Correct scalar VMOV and implement NEON VDUP from a core register."""
 from pathlib import Path
 import sys
 p = Path(sys.argv[1]) / "src/cpu/arm_interpreter/src/interpreter/vfp.rs"
@@ -18,11 +18,61 @@ new = """if (insn >> 8) & 0xf == 0b1011
             {"""
 assert s.count(old) == 1
 s = s.replace(old, new)
+old = "        // VMSR/VMRS: bits[27:21]==1110_111, L selects R/W, special reg in bits[19:16]."
+new = """        // VDUP (ARM core register). Vd:D names a D register; Q writes
+        // that register and its neighbor. Decode before the VFP system
+        // register transfers, whose opcode overlaps VDUP.8 Qd.
+        if insn & 0x0f90_0f5f == 0x0e80_0b10 {
+            let bits = match ((insn >> 22) & 1, (insn >> 5) & 1) {
+                (0, 0) => 32,
+                (0, 1) => 16,
+                (1, 0) => 8,
+                _ => return None,
+            };
+            let vd = (((insn >> 7) & 1) << 4 | ((insn >> 16) & 0xf)) as usize;
+            let quad = insn & (1 << 21) != 0;
+            if rt == 15 || (quad && vd % 2 != 0) {
+                return None;
+            }
+            let element = u64::from(self.regs[rt]) & ((1u64 << bits) - 1);
+            let mut repeated = 0;
+            for shift in (0..64).step_by(bits) {
+                repeated |= element << shift;
+            }
+            self.set_dreg(vd, repeated);
+            if quad {
+                self.set_dreg(vd + 1, repeated);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
+        // VMSR/VMRS: bits[27:21]==1110_111, L selects R/W, special reg in bits[19:16]."""
+assert s.count(old) == 1
+s = s.replace(old, new)
 s += r"""
 
 #[cfg(test)]
 mod legacy_vmov_regression_tests {
     use super::*;
+    #[test]
+    fn duplicate_core_register_to_neon_lanes() {
+        let mut cpu = InterpreterCpu::new(1);
+        cpu.regs[3] = 0x1234_5678;
+        for (insn, expected, quad) in [
+            (0xeea6_3b10, 0x1234_5678_1234_5678, true), // KartRider startup: VDUP.32 Q3, R3
+            (0xee86_3b30, 0x5678_5678_5678_5678, false),
+            (0xeee6_3b10, 0x7878_7878_7878_7878, true),
+        ] {
+            cpu.set_dreg(7, 0);
+            assert!(matches!(cpu.vfp_xfer(insn, 0x1000), Some(CpuState::Normal)));
+            assert_eq!(cpu.get_dreg(6), expected);
+            assert_eq!(cpu.get_dreg(7), if quad { expected } else { 0 });
+            assert_eq!(cpu.regs[15], 0x1004);
+        }
+        assert!(cpu.vfp_xfer(0xeea7_3b10, 0x1000).is_none()); // Odd Q destination.
+        assert!(cpu.vfp_xfer(0xeec6_3b30, 0x1000).is_none()); // Reserved size.
+    }
     #[test]
     fn all_single_register_core_transfers() {
         let mut cpu = InterpreterCpu::new(1);
