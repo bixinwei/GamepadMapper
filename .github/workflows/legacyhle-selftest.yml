@@ -1,0 +1,63 @@
+name: LegacyHLE iOS Simulator real guest QA
+on:
+  push:
+    branches: [legacyhle-selftest]
+    paths: [legacyhle-selftest/**, .github/workflows/legacyhle-selftest.yml, legacyhle-ios/**]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator-test:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: SomJsA/DeadSpaceLegacy-iOS
+          ref: 53ee7655269ae29628beaff779d50a2c75f2a8e6
+          path: upstream
+          persist-credentials: false
+      - name: Build original ARMv7 test guests
+        shell: bash
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 3 https://github.com/touchHLE/common-3.0-sdk/releases/download/v0.3.7/common-3.0.sdk-macOS-universal.tar.gz -o sdk.tar.gz
+          mkdir -p common-sdk
+          tar -xzf sdk.tar.gz -C common-sdk
+          SDK_LD="$(find common-sdk -path '*/usr/bin/ld' -print -quit)"
+          test -n "$SDK_LD"
+          SDK="$(dirname "$(dirname "$(dirname "$SDK_LD")")")"
+          python3 legacyhle-selftest/build_fixtures.py upstream "$SDK" "$GITHUB_WORKSPACE/selftest-fixtures"
+      - name: Install tools and dependencies
+        run: |
+          command -v cmake >/dev/null || brew install cmake
+          command -v ninja >/dev/null || brew install ninja
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup default 1.99.0
+          rustup target add aarch64-apple-ios-sim
+          python3 -m pip install --target "$GITHUB_WORKSPACE/selftest-python" Pillow==12.0.0
+          python3 legacyhle-ios/patch_upstream.py upstream
+          python3 legacyhle-selftest/patch_for_ci.py upstream
+          cd upstream
+          python3 tools/ios-ci/fetch-public.py
+      - name: Build and run actual iOS Simulator guest cases
+        working-directory: upstream
+        run: |
+          export LEGACYHLE_FIXTURE_DIR="$GITHUB_WORKSPACE/selftest-fixtures"
+          export PYTHONPATH="$GITHUB_WORKSPACE/selftest-python"
+          python3 tools/ios-ci/build.py --stage simulator --device-family universal
+      - name: Upload simulator screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LegacyHLE-simulator-QA
+          path: |
+            upstream/apple-build-results/universal/selftest/
+            upstream/apple-build-results/universal/*.json
+            upstream/apple-build-results/universal/*.log
+            selftest-fixtures/*.ipa
+          if-no-files-found: warn
+          retention-days: 14
