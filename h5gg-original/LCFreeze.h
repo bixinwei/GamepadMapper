@@ -22,6 +22,7 @@ class LCValueLocks {
 public:
     struct Stats {
         uint64_t active=0,ticks=0,overwrites=0,restores=0,mismatches=0,dropped=0,readErrors=0,writeErrors=0;
+        bool paused=false;
         const char* reason="none";
     };
 private:
@@ -29,6 +30,7 @@ private:
     std::map<uint64_t,Entry> entries_;
     JJMemoryEngine engine_{mach_task_self()};
     Stats stats_;
+    bool paused_=false;
     static bool region(uint64_t addr,int type,Stamp& out) {
         if(!addr || type<=0 || type>=JJ_Search_Type_Max) return false;
         natural_t depth=0;
@@ -64,9 +66,30 @@ private:
         if(observed) memcpy(observed,live,len);
         return true;
     }
+    // Called only with mutex_ held, including foreground transition.
+    void tickLocked() {
+        if(paused_ || entries_.empty()) return;
+        ++stats_.ticks;
+        for(auto it=entries_.begin();it!=entries_.end();) {
+            if(!reconcile(it->first,it->second)) {++stats_.dropped;it=entries_.erase(it);}
+            else ++it;
+        }
+    }
 public:
+    void pause() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        paused_=true;
+    }
+    void resume() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!paused_) return;
+        paused_=false;
+        // Validate the saved mapping before performing any foreground write.
+        tickLocked();
+    }
     bool set(uint64_t addr,int type,const void* bytes) {
         std::lock_guard<std::mutex> lock(mutex_);
+        if(paused_) return false;
         if(entries_.empty()) stats_=Stats{};
         Entry e={};
         if(!region(addr,type,e.stamp)) {stats_.reason="invalid_address";return false;}
@@ -89,12 +112,7 @@ public:
     }
     void tick() {
         std::lock_guard<std::mutex> lock(mutex_);
-        if(entries_.empty()) return;
-        ++stats_.ticks;
-        for(auto it=entries_.begin();it!=entries_.end();) {
-            if(!reconcile(it->first,it->second)) {++stats_.dropped;it=entries_.erase(it);}
-            else ++it;
-        }
+        tickLocked();
     }
     // Manual refresh verifies this address immediately, then returns actual
     // read-back bytes in the locked type. A competing writer can still win.
@@ -102,12 +120,18 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         auto it=entries_.find(addr);
         if(it==entries_.end()) return false;
-        if(!reconcile(addr,it->second,observed)) {++stats_.dropped;entries_.erase(it);return false;}
+        if(paused_) {
+            // WebView callbacks can arrive while inactive. Do not restore or
+            // discard the lock here; resume validates it against the live map.
+            Stamp current={};
+            if(!region(addr,it->second.type,current) || !it->second.stamp.same(current) ||
+               !engine_.JJReadMemory(observed,addr,it->second.type)) return false;
+        } else if(!reconcile(addr,it->second,observed)) {++stats_.dropped;entries_.erase(it);return false;}
         type=it->second.type;
         if(desired) memcpy(desired,it->second.bytes,JJ_Search_Type_Len[type]);
         return true;
     }
-    Stats diagnostics() {std::lock_guard<std::mutex> lock(mutex_);Stats s=stats_;s.active=entries_.size();return s;}
+    Stats diagnostics() {std::lock_guard<std::mutex> lock(mutex_);Stats s=stats_;s.active=entries_.size();s.paused=paused_;if(paused_) s.reason="background_paused";return s;}
     bool remove(uint64_t addr) { std::lock_guard<std::mutex> lock(mutex_); return entries_.erase(addr)!=0; }
     bool contains(uint64_t addr) { std::lock_guard<std::mutex> lock(mutex_); return entries_.count(addr)!=0; }
     size_t count() { std::lock_guard<std::mutex> lock(mutex_); return entries_.size(); }

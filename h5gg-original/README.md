@@ -30,3 +30,8 @@ Source: H5GG/H5GG at b47b56676c89124362bd11aa3aaf95b02c07ca22 (MIT; bundled ldid
 - Removes the v8.3 Save item/automatic modification UI, native pointer chain scanning/verification API, all tracker timers and startup loading. Existing saved-item configuration files are inert and are not read or deleted. No automatic cross-level edits.
 - The explicit foreground-only address locks are unchanged from v8.2; note the existing address-reuse limitation. Builds test actual native memory search/refine and the async lock implementation, both HTML cursor and lock behavior, and absence of all v8.3 tracking integration.
 - Tag the H5GG menu, floating button and native modal roots with an overlay identifier. GamepadMapper 1.2 uses the tag to bypass touch coordinate repair for H5GG; old H5GG FloatMenu/FloatButton roots also have a legacy class fallback. No second game window or layout change.
+
+## v8.5: keep locks when switching to the background
+- Install the application lifecycle observers on the main thread before exposing the lock API. Will-resign-active and did-enter-background pause explicit address locks instead of erasing them. Timer and locked refresh paths cannot restore values while paused. Existing lock records and checkboxes remain selected.
+- On did-become-active, validate each retained mapping and immediately resume the valid holds in the same process. Invalid or unwritable mappings drop as before. Manual unlock remains effective even during a pause. No raw addresses saved across game/process restarts, and no pointer tracker.
+- Native regression tests exercise the actual timer, pause and resume, read-back without background writes, invalidation while paused and manual unlock. iOS notification delivery still requires real-device verification.
