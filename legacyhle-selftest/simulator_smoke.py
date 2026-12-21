@@ -32,21 +32,24 @@ def smoke(root,app,*,device_family='universal'):
     simlist=json.loads(cmd(['xcrun','simctl','list','devices','available','-j']))['devices']
     runtimes=json.loads(cmd(['xcrun','simctl','list','runtimes','-j']))['runtimes']
     choices=[]
+    preferred_model=os.environ.get('LEGACYHLE_QA_DEVICE_NAME','iPhone 16 Pro Max')
     for runtime in runtimes:
         if not runtime.get('isAvailable') or 'iOS' not in runtime['identifier']:continue
         version=tuple(int(x) for x in runtime['version'].split('.'))
         for d in simlist.get(runtime['identifier'],[]):
-            if d.get('isAvailable',True) and 'iPhone' in d['name'] and d.get('deviceTypeIdentifier'):
-                choices.append((version,d['name'],d['deviceTypeIdentifier'],runtime['identifier']))
+            if d.get('isAvailable',True) and d['name'].startswith('iPhone') and d.get('deviceTypeIdentifier'):
+                priority=2 if d['name']==preferred_model else (1 if 'Pro Max' in d['name'] else 0)
+                choices.append((version,priority,d['name'],d['deviceTypeIdentifier'],runtime['identifier']))
     if not choices:raise RuntimeError('No usable iPhone simulator runtime on runner')
-    version,name,typ,runtime=sorted(choices,reverse=True)[0]
+    version,_,name,typ,runtime=sorted(choices,reverse=True)[0]
     # Reuse an existing dedicated QA simulator when the same Mac is available.
     # Never borrow or shut down the user's unrelated devices.
-    existing=next((d for d in simlist.get(runtime,[]) if d.get('name')=='LegacyHLE-Automated-QA' and d.get('isAvailable',True)),None)
-    udid=existing['udid'] if existing else cmd(['xcrun','simctl','create','LegacyHLE-Automated-QA',typ,runtime])
+    device_name=f'LegacyHLE-Automated-QA-{name}'
+    existing=next((d for d in simlist.get(runtime,[]) if d.get('name') in ('LegacyHLE-Automated-QA',device_name) and d.get('deviceTypeIdentifier')==typ and d.get('isAvailable',True)),None)
+    udid=existing['udid'] if existing else cmd(['xcrun','simctl','create',device_name,typ,runtime])
     was_booted=bool(existing and existing.get('state')=='Booted')
     keep_simulator=os.environ.get('LEGACYHLE_QA_KEEP_SIMULATOR','1')=='1'
-    results={'simulator':name,'runtime':'.'.join(map(str,version)),'bundle_id':bundle,'simulator_udid':udid,'reused_simulator':bool(existing),'already_booted':was_booted,'keep_booted':keep_simulator,
+    results={'simulator':name,'requested_simulator':preferred_model,'runtime':'.'.join(map(str,version)),'bundle_id':bundle,'simulator_udid':udid,'reused_simulator':bool(existing),'already_booted':was_booted,'keep_booted':keep_simulator,
              'fixture_kind':'original ARMv7 graphics and AudioUnit callback, no commercial game data','tests':[]}
     beginning=time.time()
     fixture_dir=pathlib.Path(os.environ['LEGACYHLE_FIXTURE_DIR'])
