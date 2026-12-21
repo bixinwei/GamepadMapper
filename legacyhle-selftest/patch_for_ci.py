@@ -178,4 +178,4 @@ p=root/'src/frameworks/opengles/eagl.rs'
 s=p.read_text()
 a='if matches!(n,0|1|5|30|60|120|300) || n % 600 == 599 {'
 assert a in s
-p.write_text(s.replace(a,'crate::gles::gles1_native::QA_FRAME.store(n+1, std::sync::atomic::Ordering::Relaxed); if n%10==0 {'))
+p.write_text(s.replace(a,'crate::gles::gles1_native::QA_FRAME.store(n as u32+1, std::sync::atomic::Ordering::Relaxed); if n%10==0 {'))

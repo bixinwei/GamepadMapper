@@ -397,3 +397,14 @@ edit('src/gles/gles1_native.rs',
                     log!("[LegacyHLE] draw={} fb={} viewport={:?} centre={:?} projection={:?}",n,fb,viewport,pixel,projection);
                 }
             }""")
+
+# b114 glClear runs hardcoded Dead Space callbacks, including a HUD
+# accessor, on color clears. Those addresses are invalid for other apps.
+edit('src/frameworks/opengles/gles_guest.rs',
+     'fn glClear(env: &mut Environment, mask: GLbitfield) {',
+     """fn glClear(env: &mut Environment, mask: GLbitfield) {
+    if env.bundle.bundle_identifier() != "com.ea.deadspace.bv"
+        || env.bundle.bundle_version() != "1.3.34" {
+        with_ctx_and_mem(env, |gles, _mem| unsafe { gles.Clear(mask); });
+        return;
+    }""")
