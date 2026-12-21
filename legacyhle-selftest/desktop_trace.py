@@ -55,3 +55,26 @@ s=p.read_text()
 a='        self.lookup_node_inner(&resolve_path(path, Some(&self.working_directory)))'
 p.write_text(s.replace(a,'''        if path.as_str().to_ascii_lowercase().contains("assetbundle"){eprintln!("QA bundle {}",path.as_str());}
 '''+a))
+
+root=Path(sys.argv[1])
+def edit(path,a,b):
+    p=root/path
+    s=p.read_text()
+    assert s.count(a)==1,(path,a,s.count(a))
+    p.write_text(s.replace(a,b,1))
+# Unity 3 binds its own FBO with the drawable as color attachment. Its
+# depth surface and viewport are submitted in logical 480x320 pixels.
+edit('src/frameworks/opengles/gles_guest.rs',
+     '    let drawable_fbo = drawable_fbo_of_current_ctx(env);',
+     '''    if env.options.scale_hack.get()>1 && env.bundle.bundle_identifier()=="com.nexon.kartriderrush.iphone" {
+        return scale;
+    }
+    let drawable_fbo = drawable_fbo_of_current_ctx(env);''')
+edit('src/frameworks/opengles/gles_guest.rs',
+     '    retire_ios_direct_frame!("storage");',
+     '''    retire_ios_direct_frame!("storage");
+    let (width,height) = if (width,height)==(480,320)
+        && env.bundle.bundle_identifier()=="com.nexon.kartriderrush.iphone" {
+        let scale=env.options.scale_hack.get().clamp(1,4) as GLsizei;
+        (width*scale,height*scale)
+    } else { (width,height) };''')
