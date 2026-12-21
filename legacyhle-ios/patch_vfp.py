@@ -173,3 +173,41 @@ new = r"""
 """
 assert s.count(old)==1
 p.write_text(s.replace(old,new+old))
+
+# VTRN exchanges odd lanes of the first operand with even lanes of the second.
+s=p.read_text()
+a='        // VDUP (scalar): the lowest set imm4 bit selects 8/16/32-bit size;'
+assert s.count(a)==1
+s=s.replace(a,'''        if canonical & 0xffb3_0f90 == 0xf3b2_0080 {
+            let size = (canonical >> 18) & 3;
+            if size == 3 || rd == rm || (q != 0 && (rd | rm) & 1 != 0) { return None; }
+            let width = 8usize << size;
+            let mask = (1u64 << width) - 1;
+            for i in 0..=q as usize {
+                let mut d = self.get_dreg(rd + i);
+                let mut m = self.get_dreg(rm + i);
+                for shift in (0..64).step_by(2 * width) {
+                    let diff = ((d >> (shift + width)) ^ (m >> shift)) & mask;
+                    d ^= diff << (shift + width);
+                    m ^= diff << shift;
+                }
+                self.set_dreg(rd + i, d);
+                self.set_dreg(rm + i, m);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+'''+a)
+a='    fn duplicate_core_register_to_neon_lanes() {'
+assert s.count(a)==1
+p.write_text(s.replace(a,'''    fn transpose_d_register_words() {
+        let mut cpu = InterpreterCpu::new(1);
+        cpu.set_dreg(8, 0x22222222_11111111);
+        cpu.set_dreg(7, 0x44444444_33333333);
+        assert!(matches!(cpu.neon_data_proc(0xf3ba8087, 8),Some(CpuState::Normal)));
+        assert_eq!(cpu.get_dreg(8),0x33333333_11111111);
+        assert_eq!(cpu.get_dreg(7),0x44444444_22222222);
+        assert_eq!(cpu.regs[15],12);
+    }
+    #[test]
+'''+a))
