@@ -5,10 +5,11 @@ extern "C" {
     fn legacy_ui_set(window:*mut sdl2_sys::SDL_Window,json:*const c_char,status:*const c_char,busy:bool)->bool;
     fn legacy_ui_import(window:*mut sdl2_sys::SDL_Window,path:*mut c_char,capacity:usize)->bool;
     fn legacy_ui_play(window:*mut sdl2_sys::SDL_Window)->i32;
+    fn legacy_ui_mode(window:*mut sdl2_sys::SDL_Window)->i32;
     fn legacy_ui_reload(window:*mut sdl2_sys::SDL_Window)->bool;
     fn legacy_ui_remove(window:*mut sdl2_sys::SDL_Window);
 }
-pub struct Launch {pub path:PathBuf, pub orientation:&'static str}
+pub struct Launch {pub path:PathBuf, pub orientation:&'static str, pub id:String, pub compatibility:bool, _video:sdl2::VideoSubsystem, _sdl:sdl2::Sdl}
 fn ctext(s:&str)->CString {CString::new(s.replace('\0',"")).unwrap()}
 fn update(window:&sdl2::video::Window,games:&[Game],status:&str,busy:bool)->bool {
     let entries:Vec<_>=games.iter().map(|g|serde_json::json!({
@@ -32,6 +33,7 @@ pub fn show(documents:&Path)->Result<Option<Launch>,String> {
     let mut notice=String::new();
     let mut job:Option<JoinHandle<Result<Game,String>>>=None;
     let mut selecting=false;
+    let mut mode=0;
     let mut dirty=true;
     loop {
         for event in events.poll_iter() {
@@ -62,6 +64,7 @@ pub fn show(documents:&Path)->Result<Option<Launch>,String> {
                     if let Some(game)=games.get(selected as usize).filter(|g|g.valid) {
                         let path=game.path.clone();
                         selecting=true;
+                        mode=unsafe{legacy_ui_mode(window.raw())};
                         notice="正在检查游戏… / Checking game…".to_owned();
                         job=Some(thread::spawn(move||catalog::inspect(&path,true)));
                         dirty=true;
@@ -76,8 +79,9 @@ pub fn show(documents:&Path)->Result<Option<Launch>,String> {
                     eprintln!("[LegacyHLE] launch {} ({}) from {}",game.title,game.id,game.path.display());
                     unsafe{legacy_ui_remove(window.raw());}
                     // Destroy the temporary SDL window before creating the game window.
-                    drop(events); drop(window); drop(video); drop(sdl);
-                    return Ok(Some(Launch{path:game.path,orientation:game.orientation}));
+                    drop(events); drop(window);
+                    let compatibility=mode==2 || (mode==0 && game.id.eq_ignore_ascii_case("com.gameloft.ZombieInfection"));
+                    return Ok(Some(Launch{path:game.path,orientation:game.orientation,id:game.id,compatibility,_video:video,_sdl:sdl}));
                 }
                 Ok(game)=>{notice=format!("已导入 / Imported: {}",game.title); games=catalog::list(&dir);}
                 Err(error)=>{notice=error;}

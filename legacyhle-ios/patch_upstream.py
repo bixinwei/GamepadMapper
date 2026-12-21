@@ -9,10 +9,11 @@ def edit(path,a,b):
     s=p.read_text()
     assert s.count(a)==1,(path,a,s.count(a))
     p.write_text(s.replace(a,b,1))
-for filename in ['legacy_catalog.rs','legacy_launcher.rs','legacy_ui.m']:
+for filename in ['legacy_archive.rs','legacy_catalog.rs','legacy_launcher.rs','legacy_ui.m']:
     shutil.copy2(here/filename,root/'src'/filename)
 edit('src/lib.rs','#[cfg(target_os = "ios")]\nmod ios_landing;',
-     '#[cfg(target_os = "ios")]\nmod ios_landing;\n#[cfg(any(target_os = "ios",test))]\nmod legacy_catalog;\n#[cfg(target_os = "ios")]\nmod legacy_launcher;\n#[cfg(target_os = "ios")]\npub use legacy_launcher::show as show_legacy_launcher;')
+     '#[cfg(target_os = "ios")]\nmod ios_landing;\nmod legacy_archive;\n#[cfg(any(target_os = "ios",test))]\nmod legacy_catalog;\n#[cfg(target_os = "ios")]\nmod legacy_launcher;\n#[cfg(target_os = "ios")]\npub use legacy_launcher::show as show_legacy_launcher;')
+edit('build.rs','println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");','println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");\n        println!("cargo:rustc-link-lib=framework=Security");')
 edit('build.rs','.file("src/ios_landing_bridge.m").file("src/ios_text_bridge.m")',
      '.file("src/ios_landing_bridge.m").file("src/legacy_ui.m").file("src/ios_text_bridge.m")')
 edit('build.rs','rerun_if_changed(&package_root.join("src/ios_landing_bridge.m"));',
@@ -30,7 +31,13 @@ s=s[:start]+'''        let Some(game) = touchHLE::show_legacy_launcher(&docs)? e
         std::env::set_var("LEGACYHLE_GUEST_ORIENTATION", game.orientation);
         std::env::set_var("TOUCHHLE_IOS_DISPLAY", "0");
         eprintln!("[LegacyHLE] attempting guest {}", game.path.display());
-        let args = vec!["LegacyHLE".to_owned(),game.path.to_string_lossy().into_owned()];
+        let mut args = vec!["LegacyHLE".to_owned(),game.path.to_string_lossy().into_owned()];
+        eprintln!("[LegacyHLE] bundle={} compatibility={}",game.id, game.compatibility);
+        if game.compatibility {
+            args.push("--force-composition".to_owned());
+            args.push("--gles1=gles1_native".to_owned());
+        }
+        eprintln!("[LegacyHLE] starting guest CPU and renderer");
         unsafe { touchhle_ios_audio_begin() };
 '''+s[end:]
 # Simplify launcher setup instructions without altering upstream host resources.
@@ -69,7 +76,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.0'").replace("BUILD='114'","BUILD='1'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.1'").replace("BUILD='114'","BUILD='2'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -85,6 +92,45 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.1','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
+
+# IPA symlinks are virtual aliases, never OS filesystem links.
+p=root/'src/fs/bundle.rs'
+s=p.read_text()
+assert s.count("        bundle_path: String,")==1
+s=s.replace("        bundle_path: String,","        bundle_path: String,\n        layout: std::collections::BTreeMap<String, crate::legacy_archive::Member>,")
+s=s.replace("let bundle_path = Self::find_bundle_path_in_archive(&mut zip)?;\n        Ok(BundleData::Zip { zip, bundle_path })","let bundle_path = crate::legacy_archive::bundle_prefix(&mut zip)?;\n        let (layout,warnings) = crate::legacy_archive::layout(&mut zip,&bundle_path)?;\n        for warning in warnings { eprintln!(\"[LegacyHLE] ignored IPA alias: {}\",warning); }\n        Ok(BundleData::Zip { zip, bundle_path, layout })")
+start=s.index("            BundleData::Zip { zip, bundle_path } => {")
+end=s.index("                builder.build()",start)
+s=s[:start]+"""            BundleData::Zip { zip, layout, .. } => {
+                let archive = Rc::new(RefCell::new(zip));
+                let archive_cache = Rc::new(RefCell::new(HashMap::new()));
+                let mut archive_guard = archive.borrow_mut();
+                let mut builder = FsNodeBuilder::new();
+                for (path, member) in layout {
+                    let absolute = format!("/{path}");
+                    let path = GuestPath::new(&absolute);
+                    match member {
+                        crate::legacy_archive::Member::Dir => builder.add_directory(path),
+                        crate::legacy_archive::Member::File(i) => {
+                            let file = archive_guard.by_index(i).unwrap();
+                            builder.add_file(path, FsNode::bundle_zip_file(IpaFileRef {
+                                archive: archive.clone(),
+                                archive_files_cache: archive_cache.clone(),
+                                metadata: ArchivedFileMetadata::from_zip(&file),
+                                index: i,
+                            }));
+                        }
+                    }
+                }
+"""+s[end:]
+s=s.replace("BundleData::Zip { zip, bundle_path } => {\n                let mut file = zip\n                    .by_name(&format!(\"{bundle_path}/Info.plist\"))","BundleData::Zip { zip, layout, .. } => {\n                let mut file = zip\n                    .by_index(crate::legacy_archive::file_index(layout,\"Info.plist\")?)")
+assert "Zip { zip, bundle_path }" not in s
+p.write_text(s)
+edit('src/window.rs','            crate::ios_landing::sync_guest_window(&window);',
+     """            crate::ios_landing::sync_guest_window(&window);
+            extern "C" { fn legacy_log_attach(window: *mut sdl2_sys::SDL_Window); }
+            unsafe { legacy_log_attach(window.raw()); }
+            eprintln!("[LegacyHLE] guest window ready {:?} drawable {:?}", window.size(),window.drawable_size());""")

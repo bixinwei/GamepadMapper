@@ -2,6 +2,7 @@
 //! Bounded, read-only inspection of user-provided, unencrypted 32-bit IPAs.
 use std::{collections::HashSet, fs::{self, File}, io::{self, Read}, path::{Path, PathBuf}};
 use zip::ZipArchive;
+use crate::legacy_archive;
 
 const MAX_IPA: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_PLIST: u64 = 1024 * 1024;
@@ -69,25 +70,26 @@ pub fn inspect(path: &Path, verify: bool) -> Result<Game,String> {
     if file.metadata().map_err(|e|e.to_string())?.len()>MAX_IPA { return Err("IPA exceeds 2 GB limit".into()); }
     let mut z=ZipArchive::new(file).map_err(|e|format!("Invalid IPA: {e}"))?;
     if z.len()>150000 {return Err("Too many archive entries".into());}
-    let mut plists=Vec::new(); let mut names=HashSet::new(); let mut total=0u64;
+    let mut names=HashSet::new(); let mut total=0u64;
     for i in 0..z.len() {
         let f=z.by_index(i).map_err(|e|e.to_string())?;
         let name=f.name().trim_end_matches('/');
         if !name.split('/').all(safe_component) || !names.insert(name.to_ascii_lowercase()) {
             return Err("Unsafe or duplicate IPA path".into());
         }
-        if f.unix_mode().is_some_and(|m|m&0o170000==0o120000) {return Err("Symlinks in IPA are unsupported".into());}
         total=total.checked_add(f.size()).ok_or("Invalid archive size")?;
         if total>8*MAX_IPA {return Err("Uncompressed IPA exceeds limit".into());}
-        if name.starts_with("Payload/") && name.ends_with(".app/Info.plist") && name.matches('/').count()==2 {
-            plists.push(name.to_owned());
-        }
     }
-    let [p]=plists.as_slice() else {return Err("IPA must contain exactly one Payload/*.app".into());};
-    let prefix=p.trim_end_matches("/Info.plist");
+    let prefix=legacy_archive::bundle_prefix(&mut z)?;
+    let (layout,warnings)=legacy_archive::layout(&mut z,&prefix)?;
+    if verify && !warnings.is_empty(){
+        eprintln!("[LegacyHLE] ignored {} unsafe, dangling or circular IPA aliases",warnings.len());
+        for warning in &warnings {eprintln!("[LegacyHLE] IPA alias: {warning}");}
+    }
+    let plist_index=legacy_archive::file_index(&layout,"Info.plist")?;
     let mut buf=Vec::new();
     {
-        let f=z.by_name(p).map_err(|e|e.to_string())?;
+        let f=z.by_index(plist_index).map_err(|e|e.to_string())?;
         if f.size()>MAX_PLIST {return Err("Info.plist too large".into());}
         f.take(MAX_PLIST+1).read_to_end(&mut buf).map_err(|e|e.to_string())?;
     }
@@ -107,7 +109,8 @@ pub fn inspect(path: &Path, verify: bool) -> Result<Game,String> {
     let orientation=if !portrait && (landscape || old.contains("Landscape")) {"landscape"} else if portrait || old.contains("Portrait") {"portrait"} else {"auto"};
     if verify {
         let mut executable=Vec::new();
-        let f=z.by_name(&format!("{prefix}/{exe}")).map_err(|e|e.to_string())?;
+        let executable_index=legacy_archive::file_index(&layout,&exe)?;
+        let f=z.by_index(executable_index).map_err(|e|e.to_string())?;
         if f.size()>MAX_EXE {return Err("Executable too large".into());}
         f.take(MAX_EXE+1).read_to_end(&mut executable).map_err(|e|e.to_string())?;
         if executable.len() as u64>MAX_EXE {return Err("Executable too large".into());}
@@ -194,7 +197,9 @@ mod tests {
         let opt=zip::write::FileOptions::default();
         zip.start_file("Payload/Test.app/Info.plist",opt).unwrap();
         write!(zip,"<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>org.test.game</string><key>CFBundleExecutable</key><string>Test</string><key>CFBundleName</key><string>Game</string></dict></plist>").unwrap();
-        zip.start_file("Payload/Test.app/Test",opt).unwrap();zip.write_all(&thin(0)).unwrap();zip.finish().unwrap();
+        zip.start_file("Payload/Test.app/Versions/A/Test",opt).unwrap();zip.write_all(&thin(0)).unwrap();
+        zip.add_symlink("Payload/Test.app/Test","Versions/A/Test",opt).unwrap();
+        zip.add_symlink("iTunesArtwork","Payload/Test.app/Test",opt).unwrap();zip.finish().unwrap();
         let dir=root.join("Games");let first=import(&src,&dir).unwrap();let second=import(&src,&dir).unwrap();
         assert_eq!(first.title,"Game");assert_ne!(first.path,second.path);assert_eq!(list(&dir).len(),2);
         fs::remove_dir_all(root).unwrap();
