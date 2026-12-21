@@ -10,6 +10,12 @@ p.write_text(s.replace(a,"""        #[cfg(target_os="linux")]
             let points=POINTS.get_or_init(|| std::env::var("QA_PC").unwrap_or_default()
                 .split(',').filter_map(|v|u32::from_str_radix(v,16).ok()).collect());
             thread_local! { static HISTORY: std::cell::RefCell<std::collections::VecDeque<(u32,u32,[u32;16])>> = Default::default(); }
+            thread_local! { static SAMPLE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+            SAMPLE.with(|n| {
+                let step=n.get();
+                n.set(step.wrapping_add(1));
+                if step%5000011==0 { eprintln!("SAMPLE {:x} {:x?}",pc,self.regs); }
+            });
             if !points.is_empty() {
                 HISTORY.with(|h| {
                     let mut h=h.borrow_mut();
