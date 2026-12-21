@@ -411,8 +411,8 @@ edit('src/frameworks/opengles/gles_guest.rs',
 
 # File-backed URL requests must use the guest filesystem even when offline.
 url_connection='src/frameworks/foundation/ns_url_connection.rs'
-edit(url_connection, '    cancelled: bool,','    cancelled: bool,\n    local_url: id,')
-edit(url_connection, '        cancelled: false,','        cancelled: false,\n        local_url: nil,')
+edit(url_connection, '    cancelled: bool,','    cancelled: bool,\n    local_url: id,\n    local_delivered: bool,')
+edit(url_connection, '        cancelled: false,','        cancelled: false,\n        local_url: nil,\n        local_delivered: false,')
 edit(url_connection, '    retain(env, delegate);\n    {', '''    let url: id = msg![env; request URL];
     let is_file: bool = url != nil && msg![env; url isFileURL];
     if is_file {
@@ -423,6 +423,10 @@ edit(url_connection, '    retain(env, delegate);\n    {', '''    let url: id = m
     {''')
 edit(url_connection, '    notify_delegate_failure(env, this, delegate);', '''    let url=host.local_url;
     if url!=nil {
+        // initWithRequest and explicit start may both schedule delivery.
+        // Mark the response before entering guest code to handle reentry.
+        if host.local_delivered { return; }
+        env.objc.borrow_mut::<NSURLConnectionHostObject>(this).local_delivered=true;
         let path:id=msg![env; url path];
         let data:id=msg_class![env; NSData dataWithContentsOfFile:path];
         if data!=nil {
@@ -431,13 +435,8 @@ edit(url_connection, '    notify_delegate_failure(env, this, delegate);', '''   
             let response:id=msg![env; response initWithURL:url MIMEType:nil expectedContentLength:(length as i32) textEncodingName:nil];
             autorelease(env,response);
             ()=msg![env; delegate connection:this didReceiveResponse:response];
-            let bytes:crate::mem::ConstVoidPtr=msg![env; data bytes];
-            for offset in (0..length).step_by(32768) {
-                if env.objc.borrow::<NSURLConnectionHostObject>(this).cancelled { return; }
-                let size=(length-offset).min(32768);
-                let ptr=crate::mem::ConstVoidPtr::from_bits(bytes.to_bits()+offset);
-                let part:id=msg_class![env; NSData dataWithBytes:ptr length:size];
-                ()=msg![env; delegate connection:this didReceiveData:part];
+            if !env.objc.borrow::<NSURLConnectionHostObject>(this).cancelled {
+                ()=msg![env; delegate connection:this didReceiveData:data];
             }
             if !env.objc.borrow::<NSURLConnectionHostObject>(this).cancelled {
                 ()=msg![env; delegate connectionDidFinishLoading:this];
