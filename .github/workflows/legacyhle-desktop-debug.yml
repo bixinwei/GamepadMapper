@@ -30,6 +30,7 @@ jobs:
         run: |
           python3 legacyhle-ios/patch_upstream.py upstream
           python3 legacyhle-selftest/patch_for_ci.py upstream
+          python3 legacyhle-selftest/desktop_trace.py upstream
           cd upstream
           # The public iOS snapshot omits two desktop-only text templates.
           mkdir -p touchHLE_apps
