@@ -341,8 +341,9 @@ edit('src/frameworks/opengles/eagl.rs',
         let matches = kind as GLenum == gles11::RENDERBUFFER_OES && name as GLuint == renderbuffer;
         let mut viewport = [0i32; 4];
         gles.GetIntegerv(gles11::VIEWPORT, viewport.as_mut_ptr());
-        log_once!("[LegacyHLE] active FBO={} kind={:#x} color={} drawable={} status={:#x} viewport={:?}",
-            old_framebuffer, kind, name, renderbuffer, status, viewport);
+        static FIRST_READ: std::sync::Once = std::sync::Once::new();
+        FIRST_READ.call_once(|| eprintln!("[LegacyHLE] active FBO={} kind={:#x} color={} drawable={} status={:#x} viewport={:?}",
+            old_framebuffer, kind, name, renderbuffer, status, viewport));
         if status == gles11::FRAMEBUFFER_COMPLETE_OES && matches && width > 0 && height > 0 {
             let pack = get_int(gles, gles11::PACK_ALIGNMENT);
             gles.PixelStorei(gles11::PACK_ALIGNMENT, 1);
