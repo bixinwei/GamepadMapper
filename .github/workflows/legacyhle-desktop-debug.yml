@@ -23,7 +23,7 @@ jobs:
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build pkg-config libasound2-dev libudev-dev libdbus-1-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev
+          sudo apt-get install -y cmake ninja-build pkg-config libasound2-dev libpulse-dev libsndio-dev libudev-dev libdbus-1-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev
           rustup toolchain install 1.99.0 --profile minimal
           rustup default 1.99.0
       - name: Prepare the exact universal core
@@ -32,6 +32,15 @@ jobs:
           python3 legacyhle-selftest/patch_for_ci.py upstream
           cd upstream
           python3 tools/ios-ci/fetch-public.py
+      - name: Restore compilation cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            upstream/target
+          key: legacyhle-desktop-rust199-b114-${{ github.sha }}
+          restore-keys: legacyhle-desktop-rust199-b114-
       - name: Compile portable non-JIT interpreter diagnostic host
         working-directory: upstream
         env:
@@ -51,3 +60,12 @@ jobs:
           name: LegacyHLE-Linux-diagnostic-host
           path: diagnostic-host/
           retention-days: 7
+      - name: Save reusable compiler outputs
+        if: always() && hashFiles('upstream/target/ios-integration/.cargo-lock') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            upstream/target
+          key: legacyhle-desktop-rust199-b114-${{ github.sha }}
