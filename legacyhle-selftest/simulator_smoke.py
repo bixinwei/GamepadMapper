@@ -119,6 +119,17 @@ def smoke(root,app,*,device_family='universal'):
                     result['panic']='panicked at' in t or '[IOSHost] core failed:' in t
                     result['passed']=all([result['arm_guest_started'],result['guest_first_present'],
                         result['guest_30_present'],result['pixels']['all_four_colors'],result['audio_setup'],result['audio_callback'],result['valid_pcm'],result['openal_playing'],result['consumed_buffers'],result['output_device'],not result['panic']])
+                    if api==1 and mode==1 and result['guest_30_present']:
+                        (docs/'qa-close').touch()
+                        for _ in range(30):
+                            time.sleep(0.5)
+                            t=log.read_text(errors='replace')
+                            if 'returning to library' in t:break
+                        time.sleep(2)
+                        sc('io',udid,'screenshot',evidence/'returned.png')
+                        (evidence/'return.log').write_text(log.read_text(errors='replace'))
+                        result['closed']='returning to library' in t and not (docs/'qa-close').exists()
+                        result['passed'] &= result['closed']
                     print(f'=== {key} ===\n{json.dumps(result,ensure_ascii=False)}\n{t[-12000:]}\n',flush=True)
                 except Exception as ex:
                     result['error']=str(ex);result['passed']=False

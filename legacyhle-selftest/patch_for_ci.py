@@ -8,6 +8,7 @@ a='    let mut selecting=false;'
 b='''    let mut selecting=false;
     // This hook is compiled into the isolated self-test branch only.
     let mut ci_request=std::env::var("LEGACYHLE_CI_GAME").ok();
+    if ci_request.is_some() { std::env::remove_var("LEGACYHLE_CI_GAME"); }
     let ci_mode=std::env::var("LEGACYHLE_CI_MODE").ok().and_then(|s|s.parse::<i32>().ok()).unwrap_or(1);
     let ci_ready=std::time::Instant::now()+Duration::from_secs(1);
 '''
@@ -66,3 +67,18 @@ b="""                    if state != AL_PLAYING {
             env.mem.free(action_flags.cast_void());"""
 assert s.count(a)==1;s=s.replace(a,b)
 p.write_text(s)
+
+# Test only: activate the real UIKit control after capturing rendered pixels.
+p=root/'src/legacy_ui.m'
+s=p.read_text()
+a='        [root addSubview:button];'
+assert s.count(a)==1
+p.write_text(s.replace(a,a+"""
+        NSString *marker = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/qa-close"];
+        [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+            if (!button.window) { [timer invalidate]; return; }
+            if (![NSFileManager.defaultManager fileExistsAtPath:marker]) return;
+            [timer invalidate];
+            [NSFileManager.defaultManager removeItemAtPath:marker error:nil];
+            [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+        }];"""))
