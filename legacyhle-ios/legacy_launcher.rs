@@ -9,7 +9,7 @@ extern "C" {
     fn legacy_ui_reload(window:*mut sdl2_sys::SDL_Window)->bool;
     fn legacy_ui_remove(window:*mut sdl2_sys::SDL_Window);
 }
-pub struct Launch {pub path:PathBuf, pub orientation:&'static str, pub id:String, pub compatibility:bool, _video:sdl2::VideoSubsystem, _sdl:sdl2::Sdl}
+pub struct Launch {pub render_scale:u32, pub path:PathBuf, pub orientation:&'static str, pub id:String, pub compatibility:bool, _video:sdl2::VideoSubsystem, _sdl:sdl2::Sdl}
 use std::sync::atomic::{AtomicBool, Ordering};
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 static STOP_READY: AtomicBool = AtomicBool::new(false);
@@ -115,7 +115,10 @@ pub fn show(documents:&Path)->Result<Option<Launch>,String> {
                     unsafe{legacy_ui_remove(window.raw());}
                     // Destroy the temporary SDL window before creating the game window.
                     drop(events); drop(window);
-                    return Ok(Some(Launch{path:game.path,orientation:game.orientation,id:game.id,compatibility,_video:video,_sdl:sdl}));
+                    let render_scale = if game.id=="com.nexon.kartriderrush.iphone" && game.title=="跑跑卡丁车 HD" {
+                        match mode { 0=>4, 1=>2, _=>1 }
+                    } else { 1 };
+                    return Ok(Some(Launch{render_scale,path:game.path,orientation:game.orientation,id:game.id,compatibility,_video:video,_sdl:sdl}));
                 }
                 Ok(game)=>{notice=format!("已导入 / Imported: {}",game.title); games=catalog::list(&dir);}
                 Err(error)=>{notice=error;}

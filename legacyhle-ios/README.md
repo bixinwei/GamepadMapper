@@ -1,4 +1,4 @@
-# LegacyHLE 1.0.9
+# LegacyHLE 1.0.10
 Independent iOS 32-bit high-level emulator using the exact DeadSpaceLegacy-iOS
 tag `0.92.6R8.6-IAP-b114` / commit
 `53ee7655269ae29628beaff779d50a2c75f2a8e6`. The core, graphics, audio and
@@ -37,3 +37,5 @@ LiveContainer). This is not an App Store build.
 - Add regression tests covering all 32 single registers and the scalar color conversion sequence.
 - Isolate the fixed-function presenter from guest multitexture state, preserving active server/client texture units, auxiliary enables and the original unit-zero binding. Preserve original GL_FIXED array types in GL2 state queries.
 - Auto selects composition for Resident Evil VS Mercenaries (Chinese bundle) and Zombie Infection. Compatibility no longer forces a single native GLES1 driver; the normal renderer negotiation is retained.
+
+For the HD Kart package, Auto selects 1920x1280, Standard selects 960x640 and Compatibility keeps 480x320. No game assets are bundled.

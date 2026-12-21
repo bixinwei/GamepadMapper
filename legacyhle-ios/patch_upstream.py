@@ -33,6 +33,9 @@ s=s[:start]+'''        loop {
         eprintln!("[LegacyHLE] attempting guest {}", game.path.display());
         let mut args = vec!["LegacyHLE".to_owned(),game.path.to_string_lossy().into_owned()];
         eprintln!("[LegacyHLE] bundle={} compatibility={}",game.id, game.compatibility);
+        if game.render_scale>1 {
+            args.push(format!("--scale-hack={}",game.render_scale));
+        }
         if !game.compatibility {
             std::env::set_var("LEGACYHLE_SURFACE","1");
             args.push("--fix-texture-min-filter".to_owned());
@@ -92,7 +95,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.9'").replace("BUILD='114'","BUILD='10'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.10'").replace("BUILD='114'","BUILD='11'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -108,7 +111,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.9','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.10','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 
@@ -531,3 +534,20 @@ fn legacy_unity_raw(b: &[u8]) -> Option<Vec<u8>> {
     Some(raw)
 }
 ''')
+
+# Unity 3 binds its own FBO with the drawable as color attachment. Its
+# depth surface and viewport are submitted in logical 480x320 pixels.
+edit('src/frameworks/opengles/gles_guest.rs',
+     '    let drawable_fbo = drawable_fbo_of_current_ctx(env);',
+     '''    if env.options.scale_hack.get()>1 && env.bundle.bundle_identifier()=="com.nexon.kartriderrush.iphone" {
+        return scale;
+    }
+    let drawable_fbo = drawable_fbo_of_current_ctx(env);''')
+edit('src/frameworks/opengles/gles_guest.rs',
+     '    retire_ios_direct_frame!("storage");',
+     '''    retire_ios_direct_frame!("storage");
+    let (width,height) = if (width,height)==(480,320)
+        && env.bundle.bundle_identifier()=="com.nexon.kartriderrush.iphone" {
+        let scale=env.options.scale_hack.get().clamp(1,4) as GLsizei;
+        (width*scale,height*scale)
+    } else { (width,height) };''')
