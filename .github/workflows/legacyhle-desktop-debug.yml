@@ -31,6 +31,20 @@ jobs:
           python3 legacyhle-ios/patch_upstream.py upstream
           python3 legacyhle-selftest/patch_for_ci.py upstream
           cd upstream
+          # The public iOS snapshot omits two desktop-only text templates.
+          mkdir -p touchHLE_apps
+          test -e touchHLE_apps/README.txt || printf '%s\n' 'Place a legally obtained unencrypted ARM32 IPA here.' > touchHLE_apps/README.txt
+          test -e touchHLE_options.txt || printf '%s\n' '# Per-game options' > touchHLE_options.txt
+          # The desktop build does not have the mobile chapter overlay module.
+          # Only guard the Dead Space benchmark call, not any guest API.
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path("src/frameworks/opengles/gles_guest.rs")
+          s = p.read_text()
+          anchor = "        if crate::ds_startup_report::benchmark_active() && crate::ds_chapter_overlay::benchmark_scene_ready(env,p) {"
+          assert s.count(anchor) == 1
+          p.write_text(s.replace(anchor, '        #[cfg(any(target_os = "android", target_os = "ios"))]\n' + anchor))
+          PYTHON
           python3 tools/ios-ci/fetch-public.py
       - name: Restore compilation cache
         uses: actions/cache/restore@v4
