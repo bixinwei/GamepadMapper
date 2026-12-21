@@ -36,8 +36,8 @@ jobs:
       - name: Test universal IPA catalog
         run: |
           mkdir -p catalog-test/src
-          cp legacyhle-ios/legacy_catalog.rs legacyhle-ios/legacy_archive.rs catalog-test/src/
-          printf "mod legacy_archive;\nmod legacy_catalog;\n" > catalog-test/src/lib.rs
+          cp legacyhle-ios/legacy_catalog.rs legacyhle-ios/legacy_archive.rs legacyhle-ios/legacy_audio.rs catalog-test/src/
+          printf "mod legacy_archive;\nmod legacy_catalog;\nmod legacy_audio;\n" > catalog-test/src/lib.rs
           cat > catalog-test/Cargo.toml <<'EOF'
           [package]
           name = "legacyhle-catalog-test"
@@ -47,6 +47,7 @@ jobs:
           plist = "1.8.0"
           zip = { version = "0.6.4", default-features = false, features = ["deflate"] }
           EOF
+          set -o pipefail
           cargo test --manifest-path catalog-test/Cargo.toml | tee catalog-test.log
       - name: Build native universal iPhone and iPad IPA
         working-directory: upstream

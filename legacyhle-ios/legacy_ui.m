@@ -21,34 +21,86 @@ static NSString *ReportTail(NSString *s, NSUInteger limit) {
     NSRange range=[s rangeOfComposedCharacterSequencesForRange:NSMakeRange(s.length-limit,limit)];
     return [s substringWithRange:range];
 }
-static NSString *ReportBody(void) {
-    NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/host-log.txt"];
-    NSString *log=@"No host log was available.";
-    @try {
-        NSFileHandle *f=[NSFileHandle fileHandleForReadingAtPath:path];
-        if(f) {
-            unsigned long long end=[f seekToEndOfFile];[f seekToFileOffset:end>65536?end-65536:0];
-            NSData *data=[f readDataOfLength:65536];[f closeFile];
-            for(NSUInteger offset=0;offset<4 && offset<data.length;offset++) {
-                NSString *s=[[[NSString alloc]initWithBytes:(const char *)data.bytes+offset length:data.length-offset encoding:NSUTF8StringEncoding]autorelease];
-                if(s){log=s;break;}
-            }
-        }
-    } @catch(NSException *e) {}
+static NSString *ReportHead(NSString *s, NSUInteger limit) {
+    if(s.length<=limit)return s;
+    return [s substringWithRange:[s rangeOfComposedCharacterSequencesForRange:NSMakeRange(0,limit)]];
+}
+static NSString *ReportSanitize(NSString *log) {
     log=[log stringByReplacingOccurrencesOfString:NSHomeDirectory() withString:@"<APP_HOME>"];
     log=Redact(log,@"(?im)^.*(?:authorization|password|passwd|secret|access.token|github_pat_|ghp_|gho_|ghs_|ghu_|bearer ).*$",@"<redacted credential line>");
     log=Redact(log,@"(?i)(?:/private)?/var/(?:mobile|containers|root)/[^\\s\\\"'<>]+",@"<HOST_PATH>");
     log=Redact(log,@"(?i)[A-F0-9]{8}-(?:[A-F0-9]{4}-){3}[A-F0-9]{12}",@"<UUID>");
     log=Redact(log,@"(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}",@"<EMAIL>");
     log=Redact(log,@"(?i)https?://[^\\s\\\"'<>]+",@"<URL>");
-    log=[log stringByReplacingOccurrencesOfString:@"```" withString:@"'''"];
-    NSString *launch=@"";
-    NSRange marker=[log rangeOfString:@"[LegacyHLE] launch " options:NSBackwardsSearch];
-    if(marker.location!=NSNotFound) {
-        NSRange line=[log lineRangeForRange:marker];
-        launch=[log substringWithRange:line];
+    return [log stringByReplacingOccurrencesOfString:@"```" withString:@"'''"];
+}
+static NSString *ReadLogSlice(NSFileHandle *file,unsigned long long offset,NSUInteger count) {
+    [file seekToFileOffset:offset];
+    NSData *data=[file readDataOfLength:count];
+    for(NSUInteger first=0;first<4 && first<data.length;first++) {
+        for(NSUInteger last=0;last<4 && first+last<data.length;last++) {
+            NSString *s=[[[NSString alloc]initWithBytes:(const char *)data.bytes+first length:data.length-first-last encoding:NSUTF8StringEncoding]autorelease];
+            if(s)return s;
+        }
     }
-    return [NSString stringWithFormat:@"LegacyHLE 1.0.1 · iOS %@\n%@\n```text\n%@\n```",UIDevice.currentDevice.systemVersion,launch,ReportTail(log,28000)];
+    return @"";
+}
+extern uint64_t legacy_guest_frame_count(void);
+static NSString *ReportBody(BOOL compact,NSUInteger budget) {
+    NSString *docs=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+    NSString *path=[docs stringByAppendingPathComponent:@"host-log.txt"];
+    NSData *metadata=[NSData dataWithContentsOfFile:[docs stringByAppendingPathComponent:@"legacy-last-launch.json"]];
+    NSDictionary *game=nil;
+    if(metadata.length>0 && metadata.length<65536) {
+        id parsed=[NSJSONSerialization JSONObjectWithData:metadata options:0 error:nil];
+        if([parsed isKindOfClass:NSDictionary.class])game=parsed;
+    }
+    NSString *name=ReportHead([game[@"title"] description]?:@"Unknown",80);
+    NSString *identity=ReportHead([game[@"id"] description]?:@"Unknown",120);
+    NSString *version=ReportHead([game[@"version"] description]?:@"?",32);
+    NSString *orientation=ReportHead([game[@"orientation"] description]?:@"?",24);
+    NSString *header=[NSString stringWithFormat:@"LegacyHLE 1.0.2 | iOS %@\nGame: %@ (%@) %@\nProfile: %@; orientation=%@; current-process present calls=%llu\n",
+        UIDevice.currentDevice.systemVersion,name,identity,version,
+        [game[@"compatibility"] boolValue]?@"Compatibility":@"Standard",orientation,(unsigned long long)legacy_guest_frame_count()];
+    header=ReportSanitize(header);
+    NSString *log=@"No host log was available.";
+    @try {
+        NSFileHandle *f=[NSFileHandle fileHandleForReadingAtPath:path];
+        if(f) {
+            unsigned long long end=[f seekToEndOfFile];
+            unsigned long long offset=[game[@"log_offset"] unsignedLongLongValue];
+            if(!game || offset>end)offset=end>65536?end-65536:0;
+            unsigned long long tailStart=end>65536?MAX(offset,end-65536):offset;
+            if(tailStart>offset) {
+                NSUInteger first=(NSUInteger)MIN((unsigned long long)24000,tailStart-offset);
+                log=[NSString stringWithFormat:@"%@\n[...middle omitted...]\n%@",ReadLogSlice(f,offset,first),ReadLogSlice(f,tailStart,65536)];
+            } else log=ReadLogSlice(f,offset,65536);
+            [f closeFile];
+        }
+    } @catch(NSException *e) {}
+    log=ReportSanitize(log);
+    if(!compact) {
+        NSString *body=log.length>28000?[NSString stringWithFormat:@"%@\n[...middle omitted...]\n%@",ReportHead(log,8000),ReportTail(log,20000)]:log;
+        return [NSString stringWithFormat:@"%@\n```text\n%@\n```",header,body];
+    }
+    // Preserve decisive milestones in the URL draft rather than taking only
+    // the tail, which hid the game identity and the reason for the first error.
+    NSMutableString *summary=[NSMutableString string];
+    NSArray *keys=@[@"guest window ready",@"presentRenderbuffer:] first call",@"render loop is alive",
+        @"First glDrawElements",@"audio rate resolved",@"mixer bus rate resolved",@"non_silent=",@"playing=",
+        @"NETWORK ERROR",@"NULL-PAGE READ",@"nil isa",@"panicked at",@"fatal",@"first glTexImage2D",@"[texdbg] glTexImage2D"];
+    for(NSString *key in keys) {
+        NSRange hit=[log rangeOfString:key options:NSCaseInsensitiveSearch|NSBackwardsSearch];
+        if(hit.location==NSNotFound)continue;
+        if([key isEqualToString:@"NULL-PAGE READ"])hit=[log rangeOfString:key options:NSCaseInsensitiveSearch];
+        NSString *line=ReportHead([[log substringWithRange:[log lineRangeForRange:hit]] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet],150);
+        if([summary rangeOfString:line].location!=NSNotFound)continue;
+        if(summary.length+line.length+1>budget)continue;
+        [summary appendFormat:@"%@\n",line];
+    }
+    NSUInteger remaining=budget>summary.length+40?budget-summary.length-40:0;
+    if(remaining>=150)[summary appendFormat:@"--- recent tail ---\n%@",ReportTail(log,remaining)];
+    return [NSString stringWithFormat:@"%@\nCompact report (prioritized milestones)\n```text\n%@\n```",header,summary];
 }
 static NSDictionary *TokenQuery(void) {
     return @{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
@@ -126,13 +178,12 @@ static BOOL SaveReportToken(NSString *token) {
     }]];
     [vc presentViewController:a animated:YES completion:nil];
 }
-- (void)draft:(NSString *)body {
+- (void)draft {
     NSURLComponents *c=[NSURLComponents componentsWithString:ReportWeb];
-    NSString *shortBody=ReportTail(body,1800);
-    if(shortBody.length<body.length)shortBody=[@"LegacyHLE 1.0.1 — truncated report\n```text\n" stringByAppendingString:shortBody];
-    c.queryItems=@[[NSURLQueryItem queryItemWithName:@"title" value:@"LegacyHLE 1.0.1 diagnostic"],[NSURLQueryItem queryItemWithName:@"body" value:shortBody]];
-    for(NSUInteger limit=1200;c.URL.absoluteString.length>6500 && limit>=300;limit-=300) {
-        c.queryItems=@[[NSURLQueryItem queryItemWithName:@"title" value:@"LegacyHLE 1.0.1 diagnostic"],[NSURLQueryItem queryItemWithName:@"body" value:[@"LegacyHLE 1.0.1 — truncated report\n```text\n" stringByAppendingString:ReportTail(body,limit)]]];
+    for(NSInteger budget=1900;budget>=300;budget-=200) {
+        NSString *body=ReportBody(YES,(NSUInteger)budget);
+        c.queryItems=@[[NSURLQueryItem queryItemWithName:@"title" value:@"LegacyHLE 1.0.2 diagnostic"],[NSURLQueryItem queryItemWithName:@"body" value:body]];
+        if(c.URL.absoluteString.length<=6500)break;
     }
     [UIApplication.sharedApplication openURL:c.URL options:@{} completionHandler:^(BOOL ok){
         if(!ok)[self alert:@"Send" text:@"无法打开 GitHub。请检查网络或浏览器。"];
@@ -140,16 +191,16 @@ static BOOL SaveReportToken(NSString *token) {
 }
 - (void)send {
     if(self.sending)return;
-    NSString *body=ReportBody();
     NSString *token=ReportToken();
-    if(!token.length){[self draft:body];return;}
+    if(!token.length){[self draft];return;}
+    NSString *body=ReportBody(NO,0);
     self.sending=YES;[self.button setTitle:@"…" forState:UIControlStateNormal];
     NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:ReportAPI] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:20];
     req.HTTPMethod=@"POST";
     [req setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
     [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    req.HTTPBody=[NSJSONSerialization dataWithJSONObject:@{@"title":@"LegacyHLE 1.0.1 diagnostic",@"body":body} options:0 error:nil];
+    req.HTTPBody=[NSJSONSerialization dataWithJSONObject:@{@"title":@"LegacyHLE 1.0.2 diagnostic",@"body":body} options:0 error:nil];
     NSURLSessionDataTask *task=[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){
         NSInteger code=[(NSHTTPURLResponse *)response statusCode];
         dispatch_async(dispatch_get_main_queue(),^{

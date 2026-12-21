@@ -1,4 +1,4 @@
-# LegacyHLE 1.0.1
+# LegacyHLE 1.0.2
 Independent iOS 32-bit high-level emulator using the exact DeadSpaceLegacy-iOS
 tag `0.92.6R8.6-IAP-b114` / commit
 `53ee7655269ae29628beaff779d50a2c75f2a8e6`. The core, graphics, audio and
@@ -25,3 +25,8 @@ LiveContainer). This is not an App Store build.
 - ZIP symbolic links inside the app bundle resolve as bounded virtual aliases, not host file links. Malformed, missing or external targets are skipped with diagnostics.
 - Auto selects a composition/native GLES1 compatibility profile for Zombie Infection; Standard and Compatibility can be manually selected. The SDL video subsystem survives launcher-to-game handoff. Real device behavior is not yet confirmed.
 - Send appears both on the library and guest view. Logs are sanitized and sent to the repository's public Issues. Long-press Send to store a repository-scoped Issues write token in the device Keychain for direct uploads. With no token, Send opens a prefilled issue draft. No secret is compiled into the public IPA. No logs are sent without a Send tap.
+
+## 1.0.2 real-device diagnostics
+- GitHub Issues #2 and #3 confirmed PCM submissions at 0 Hz. Resolve unspecified guest audio rates using valid stream, global, hardware, then 44.1 kHz fallback. The mixer bus path also rejects invalid rates.
+- Preserve the selected game identity, profile and log starting offset. Report the current-process EAGL present count and important first/last startup, graphics, audio and error breadcrumbs even when the draft URL must be compact.
+- This fixes a verified invalid-rate code path, but is not a claim that every black screen is resolved.

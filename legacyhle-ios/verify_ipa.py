@@ -13,9 +13,11 @@ with zipfile.ZipFile(p) as z:
  assert struct.unpack_from('<III',exe)==(0xfeedfacf,0x100000c,0) or struct.unpack_from('<II',exe)==(0xfeedfacf,0x100000c)
  assert b'LegacyHLE' in exe and b'legacy_ui_set' in exe
  assert b'No 32-bit ARM slice' in exe
- assert info['CFBundleShortVersionString']=='1.0.1'
+ assert info['CFBundleShortVersionString']=='1.0.2'
  assert b'https://api.github.com/repos/bixinwei/GamepadMapper/issues' in exe
  assert b'legacy_log_attach' in exe
+ assert b'legacy_guest_frame_count' in exe
+ assert b'[LegacyHLE] audio rate resolved' in exe
 manifest=json.loads((base/'device-manifest.json').read_text())
 assert manifest['cpu_features']==['cpu-interpreter'] and manifest['jit'] is False and manifest['game_ipa_bundled'] is False
 assert hashlib.sha256(p.read_bytes()).hexdigest()==manifest['sha256']

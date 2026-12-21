@@ -9,10 +9,10 @@ def edit(path,a,b):
     s=p.read_text()
     assert s.count(a)==1,(path,a,s.count(a))
     p.write_text(s.replace(a,b,1))
-for filename in ['legacy_archive.rs','legacy_catalog.rs','legacy_launcher.rs','legacy_ui.m']:
+for filename in ['legacy_audio.rs','legacy_archive.rs','legacy_catalog.rs','legacy_launcher.rs','legacy_ui.m']:
     shutil.copy2(here/filename,root/'src'/filename)
 edit('src/lib.rs','#[cfg(target_os = "ios")]\nmod ios_landing;',
-     '#[cfg(target_os = "ios")]\nmod ios_landing;\nmod legacy_archive;\n#[cfg(any(target_os = "ios",test))]\nmod legacy_catalog;\n#[cfg(target_os = "ios")]\nmod legacy_launcher;\n#[cfg(target_os = "ios")]\npub use legacy_launcher::show as show_legacy_launcher;')
+     '#[cfg(target_os = "ios")]\nmod ios_landing;\nmod legacy_archive;\nmod legacy_audio;\n#[cfg(any(target_os = "ios",test))]\nmod legacy_catalog;\n#[cfg(target_os = "ios")]\nmod legacy_launcher;\n#[cfg(target_os = "ios")]\npub use legacy_launcher::show as show_legacy_launcher;')
 edit('build.rs','println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");','println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");\n        println!("cargo:rustc-link-lib=framework=Security");')
 edit('build.rs','.file("src/ios_landing_bridge.m").file("src/ios_text_bridge.m")',
      '.file("src/ios_landing_bridge.m").file("src/legacy_ui.m").file("src/ios_text_bridge.m")')
@@ -76,7 +76,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.1'").replace("BUILD='114'","BUILD='2'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.2'").replace("BUILD='114'","BUILD='3'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -92,7 +92,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.1','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.2','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 
@@ -134,3 +134,51 @@ edit('src/window.rs','            crate::ios_landing::sync_guest_window(&window)
             extern "C" { fn legacy_log_attach(window: *mut sdl2_sys::SDL_Window); }
             unsafe { legacy_log_attach(window.raw()); }
             eprintln!("[LegacyHLE] guest window ready {:?} drawable {:?}", window.size(),window.drawable_size());""")
+
+# Fix the 0 Hz stream reported on real hardware (Issues #2 and #3).
+# Both the timing calculation and the buffer submission must agree on a
+# valid sample rate. An explicitly specified guest rate remains unchanged.
+edit('src/frameworks/audio_toolbox/audio_unit.rs',
+     """            obj.input_stream_format
+                .map(|f| f.sample_rate)
+                .unwrap_or(at.audio_session.current_hardware_sample_rate),""",
+     """            crate::legacy_audio::effective_rate(&[
+                obj.input_stream_format.map(|f| f.sample_rate).unwrap_or(0.0),
+                obj.output_stream_format.map(|f| f.sample_rate).unwrap_or(0.0),
+                obj.global_stream_format.sample_rate,
+                at.audio_session.current_hardware_sample_rate,
+            ]),""")
+edit('src/frameworks/audio_toolbox/audio_unit.rs',
+     """        stream_format,
+        has_input_format,
+        al_source,
+        last_render_time,
+        callback,
+    ) = {""",
+     """        mut stream_format,
+        has_input_format,
+        al_source,
+        last_render_time,
+        callback,
+    ) = {""")
+edit('src/frameworks/audio_toolbox/audio_unit.rs',
+     """    if !started {
+        log_once!("render_audio_unit: skipped (started=false)");""",
+     """    if stream_format.sample_rate != sample_rate {
+        let previous_rate = stream_format.sample_rate;
+        log_once!("[LegacyHLE] audio rate resolved: {} -> {} Hz", previous_rate, sample_rate);
+        stream_format.sample_rate = sample_rate;
+    }
+    if !started {
+        log_once!("render_audio_unit: skipped (started=false)");""")
+edit('src/frameworks/audio_toolbox/audio_unit.rs',
+     """            let fmt = bus.stream_format.unwrap_or(default_format);
+            v.push((*bus_id, cb, src, last, fmt));""",
+     """            let mut fmt = bus.stream_format.unwrap_or(default_format);
+            let rate = crate::legacy_audio::effective_rate(&[fmt.sample_rate, obj.global_stream_format.sample_rate, hardware_sr]);
+            if fmt.sample_rate != rate {
+                let previous_rate = fmt.sample_rate;
+                log_once!("[LegacyHLE] mixer bus rate resolved: {} -> {} Hz", previous_rate, rate);
+                fmt.sample_rate = rate;
+            }
+            v.push((*bus_id, cb, src, last, fmt));""")

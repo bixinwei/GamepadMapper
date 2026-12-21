@@ -10,6 +10,10 @@ extern "C" {
     fn legacy_ui_remove(window:*mut sdl2_sys::SDL_Window);
 }
 pub struct Launch {pub path:PathBuf, pub orientation:&'static str, pub id:String, pub compatibility:bool, _video:sdl2::VideoSubsystem, _sdl:sdl2::Sdl}
+#[no_mangle]
+pub extern "C" fn legacy_guest_frame_count()->u64 {
+    crate::window::DS_FRAME_COUNTER.load(std::sync::atomic::Ordering::Relaxed)
+}
 fn ctext(s:&str)->CString {CString::new(s.replace('\0',"")).unwrap()}
 fn update(window:&sdl2::video::Window,games:&[Game],status:&str,busy:bool)->bool {
     let entries:Vec<_>=games.iter().map(|g|serde_json::json!({
@@ -76,11 +80,16 @@ pub fn show(documents:&Path)->Result<Option<Launch>,String> {
             let result=job.take().unwrap().join().unwrap_or_else(|_|Err("Could not read IPA".into()));
             match result {
                 Ok(game) if selecting=>{
+                    let compatibility=mode==2 || (mode==0 && game.id.eq_ignore_ascii_case("com.gameloft.ZombieInfection"));
+                    let offset=std::fs::metadata(documents.join("host-log.txt")).map(|m|m.len()).unwrap_or(0);
+                    let report=serde_json::json!({"title":game.title,"id":game.id,"version":game.version,"orientation":game.orientation,
+                        "compatibility":compatibility,"mode":mode,"log_offset":offset});
+                    // Keep the launch identity outside the rolling log tail.
+                    let _=std::fs::write(documents.join("legacy-last-launch.json"),report.to_string());
                     eprintln!("[LegacyHLE] launch {} ({}) from {}",game.title,game.id,game.path.display());
                     unsafe{legacy_ui_remove(window.raw());}
                     // Destroy the temporary SDL window before creating the game window.
                     drop(events); drop(window);
-                    let compatibility=mode==2 || (mode==0 && game.id.eq_ignore_ascii_case("com.gameloft.ZombieInfection"));
                     return Ok(Some(Launch{path:game.path,orientation:game.orientation,id:game.id,compatibility,_video:video,_sdl:sdl}));
                 }
                 Ok(game)=>{notice=format!("已导入 / Imported: {}",game.title); games=catalog::list(&dir);}
