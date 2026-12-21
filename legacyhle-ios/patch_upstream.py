@@ -92,7 +92,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.6'").replace("BUILD='114'","BUILD='7'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.7'").replace("BUILD='114'","BUILD='8'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -108,7 +108,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.6','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.7','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 
@@ -397,3 +397,65 @@ edit('src/gles/gles1_native.rs',
                     log!("[LegacyHLE] draw={} fb={} viewport={:?} centre={:?} projection={:?}",n,fb,viewport,pixel,projection);
                 }
             }""")
+
+# b114 glClear runs hardcoded Dead Space callbacks, including a HUD
+# accessor, on color clears. Those addresses are invalid for other apps.
+edit('src/frameworks/opengles/gles_guest.rs',
+     'fn glClear(env: &mut Environment, mask: GLbitfield) {',
+     """fn glClear(env: &mut Environment, mask: GLbitfield) {
+    if env.bundle.bundle_identifier() != "com.ea.deadspace.bv"
+        || env.bundle.bundle_version() != "1.3.34" {
+        with_ctx_and_mem(env, |gles, _mem| unsafe { gles.Clear(mask); });
+        return;
+    }""")
+
+# File-backed URL requests must use the guest filesystem even when offline.
+url_connection='src/frameworks/foundation/ns_url_connection.rs'
+edit(url_connection, '    cancelled: bool,','    cancelled: bool,\n    local_url: id,\n    local_delivered: bool,')
+edit(url_connection, '        cancelled: false,','        cancelled: false,\n        local_url: nil,\n        local_delivered: false,')
+edit(url_connection, '    retain(env, delegate);\n    {', '''    let url: id = msg![env; request URL];
+    let is_file: bool = url != nil && msg![env; url isFileURL];
+    if is_file {
+        retain(env, url);
+        env.objc.borrow_mut::<NSURLConnectionHostObject>(this).local_url = url;
+    }
+    retain(env, delegate);
+    {''')
+edit(url_connection, '    notify_delegate_failure(env, this, delegate);', '''    let url=host.local_url;
+    if url!=nil {
+        // initWithRequest and explicit start may both schedule delivery.
+        // Mark the response before entering guest code to handle reentry.
+        if host.local_delivered { return; }
+        env.objc.borrow_mut::<NSURLConnectionHostObject>(this).local_delivered=true;
+        let path:id=msg![env; url path];
+        let data:id=msg_class![env; NSData dataWithContentsOfFile:path];
+        if data!=nil {
+            let length:u32=msg![env; data length];
+            let response:id=msg_class![env; NSURLResponse alloc];
+            let response:id=msg![env; response initWithURL:url MIMEType:nil expectedContentLength:(length as i32) textEncodingName:nil];
+            autorelease(env,response);
+            ()=msg![env; delegate connection:this didReceiveResponse:response];
+            if !env.objc.borrow::<NSURLConnectionHostObject>(this).cancelled {
+                ()=msg![env; delegate connection:this didReceiveData:data];
+            }
+            if !env.objc.borrow::<NSURLConnectionHostObject>(this).cancelled {
+                ()=msg![env; delegate connectionDidFinishLoading:this];
+            }
+            return;
+        }
+    }
+    notify_delegate_failure(env, this, delegate);''')
+edit(url_connection, '    release(env, delegate);\n    env.objc.dealloc_object', '''    let local_url=env.objc.borrow::<NSURLConnectionHostObject>(this).local_url;
+    release(env,local_url);
+    release(env, delegate);
+    env.objc.dealloc_object''')
+
+# On the native ES1 backend, clearing a client pointer with no VBO
+# disables its array for safety. Restore position input on a valid rebind.
+edit('src/gles/gles1_native.rs',
+     '        gles11::VertexPointer(size, type_, stride, pointer)\n',
+     '''        gles11::VertexPointer(size, type_, stride, pointer);
+        if std::env::var_os("LEGACYHLE_SURFACE").is_some() && !pointer.is_null() {
+            gles11::EnableClientState(gles11::VERTEX_ARRAY);
+        }
+''')
