@@ -84,7 +84,7 @@ p.write_text(s.replace(a,a+"""
         }];"""))
 
 p=root/'src/ios_host.rs'
-s=p.read_text().replace('if game.id == "com.gameloft.ZombieInfection" && !game.compatibility {','if game.id == "org.legacyhle.selftest.es1" && game.compatibility {')
+s=p.read_text().replace('if game.id == "com.gameloft.ZombieInfection" && !game.compatibility {','if (game.id == "org.legacyhle.selftest.es1" && game.compatibility) || (game.id == "com.gameloft.ZombieInfection" && !game.compatibility) {')
 p.write_text(s)
 
 # Reproduce SDL UIKit's reserved object names on a desktop driver.
@@ -108,3 +108,35 @@ b="""        let mut gles_ctx = gles_ins.make_current(window);
         }"""
 assert a in s
 p.write_text(s.replace(a,b))
+
+# Diagnostic variants only. Compare the original projection to an orthographic
+# projection with a small margin from the clipping plane on Apple renderers.
+p=root/'src/gles/gles1_native.rs'
+s=p.read_text()
+a='        let proj_z_fix = native_proj_z_fix_begin();'
+b="""        let proj_z_fix = native_proj_z_fix_begin();
+        let mut restore = None;
+        if std::env::var_os("QA_CLIP").is_some() {
+            let mut projection=[0f32;16];
+            gles11::GetFloatv(gles11::PROJECTION_MATRIX,projection.as_mut_ptr());
+            if projection[15] == 1.0 && projection[14].abs() >= 0.99 {
+                let mut mode=0;
+                gles11::GetIntegerv(gles11::MATRIX_MODE,&mut mode);
+                restore=Some((mode,projection));
+                projection[14] *= 0.999;
+                projection[10] *= 0.999;
+                gles11::MatrixMode(gles11::PROJECTION);
+                gles11::LoadMatrixf(projection.as_ptr());
+                gles11::MatrixMode(mode as GLenum);
+            }
+        }"""
+assert s.count(a)==2
+s=s.replace(a,b)
+a='        native_proj_z_fix_end(proj_z_fix);'
+s=s.replace(a,"""        if let Some((mode,matrix))=restore {
+            gles11::MatrixMode(gles11::PROJECTION);
+            gles11::LoadMatrixf(matrix.as_ptr());
+            gles11::MatrixMode(mode as GLenum);
+        }
+"""+a)
+p.write_text(s)

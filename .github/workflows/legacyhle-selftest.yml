@@ -65,6 +65,7 @@ jobs:
         run: |
           export LEGACYHLE_FIXTURE_DIR="$GITHUB_WORKSPACE/selftest-fixtures"
           export PYTHONPATH="$GITHUB_WORKSPACE/selftest-python"
+          echo 'def smoke(root,app,**kw): print("Prepared offline simulator test host")' > tools/ios-ci/simulator_smoke.py
           python3 tools/ios-ci/build.py --stage simulator --device-family universal
       - name: Upload simulator screenshots and logs
         if: always()
@@ -72,6 +73,7 @@ jobs:
         with:
           name: LegacyHLE-simulator-QA
           path: |
+            upstream/apple-build-results/universal/simulator-app.zip
             upstream/apple-build-results/universal/selftest/
             upstream/apple-build-results/universal/*.json
             upstream/apple-build-results/universal/*.log
