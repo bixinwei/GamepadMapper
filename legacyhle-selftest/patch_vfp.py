@@ -124,3 +124,52 @@ new = """if (insn & 0xff70_f000) == 0xf550_f000
         {"""
 assert source.count(old) == 1
 arm.write_text(source.replace(old, new))
+
+# A32 structure transfers. Iterate structure, lane, component, byte.
+s = p.read_text()
+old = "        // Number of d-registers from `type`."
+new = r"""
+        if let Some((components, groups, stride)) = match typ {
+            0 => Some((4,1,1)), 1 => Some((4,1,2)),
+            3 => Some((2,2,2)),
+            4 => Some((3,1,1)), 5 => Some((3,1,2)),
+            8 => Some((2,1,1)), 9 => Some((2,1,2)),
+            _ => None,
+        } {
+            let width = 1usize << ((insn >> 6) & 3);
+            if rn == 15 || width > 4 || dreg + (components-1)*stride + groups > 32 {
+                return None;
+            }
+            let base = self.get_reg(rn);
+            let mut addr = base;
+            for group in 0..groups {
+                for lane in 0..8/width {
+                    for component in 0..components {
+                        let reg = dreg + component*stride + group;
+                        let mut bytes = self.get_dreg(reg).to_le_bytes();
+                        for byte in &mut bytes[lane*width..(lane+1)*width] {
+                            if l == 1 {
+                                let Some(value) = self.data_r_u8(mem, addr) else {
+                                    self.regs[15] = next;
+                                    return Some(CpuState::Error(CpuError::MemoryError));
+                                };
+                                *byte = value;
+                            } else if !self.data_w_u8(mem, addr, *byte) {
+                                self.regs[15] = next;
+                                return Some(CpuState::Error(CpuError::MemoryError));
+                            }
+                            addr = addr.wrapping_add(1);
+                        }
+                        if l == 1 { self.set_dreg(reg, u64::from_le_bytes(bytes)); }
+                    }
+                }
+            }
+            if rm != 15 {
+                self.regs[rn] = if rm == 13 { addr } else { base.wrapping_add(self.get_reg(rm)) };
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+"""
+assert s.count(old)==1
+p.write_text(s.replace(old,new+old))
