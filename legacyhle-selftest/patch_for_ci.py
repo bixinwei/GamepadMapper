@@ -82,3 +82,7 @@ p.write_text(s.replace(a,a+"""
             [NSFileManager.defaultManager removeItemAtPath:marker error:nil];
             [button sendActionsForControlEvents:UIControlEventTouchUpInside];
         }];"""))
+
+p=root/'src/ios_host.rs'
+s=p.read_text().replace('if game.id == "com.gameloft.ZombieInfection" && !game.compatibility {','if game.id == "org.legacyhle.selftest.es1" && game.compatibility {')
+p.write_text(s)

@@ -33,13 +33,20 @@ s=s[:start]+'''        loop {
         eprintln!("[LegacyHLE] attempting guest {}", game.path.display());
         let mut args = vec!["LegacyHLE".to_owned(),game.path.to_string_lossy().into_owned()];
         eprintln!("[LegacyHLE] bundle={} compatibility={}",game.id, game.compatibility);
-        if game.compatibility {
+        if game.id == "com.gameloft.ZombieInfection" && !game.compatibility {
+            std::env::set_var("LEGACYHLE_SURFACE","1");
+        } else {
+            std::env::remove_var("LEGACYHLE_SURFACE");
+        }
+        if game.compatibility || game.id == "com.gameloft.ZombieInfection" {
             args.push("--force-composition".to_owned());
         }
         eprintln!("[LegacyHLE] starting guest CPU and renderer");
         unsafe { touchhle_ios_audio_begin() };
         let result = touchHLE::main(args.into_iter());
         unsafe { touchhle_ios_audio_end() };
+        extern "C" { fn legacy_hud_remove(); }
+        unsafe { legacy_hud_remove(); }
         drop(game);
         if let Err(error) = result {
             eprintln!("[LegacyHLE] launch failed: {error}");
@@ -84,7 +91,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.4'").replace("BUILD='114'","BUILD='5'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.5'").replace("BUILD='114'","BUILD='6'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -100,7 +107,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.4','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.5','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 
@@ -251,22 +258,66 @@ edit('src/environment.rs',
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // To maintain responsiveness when moving the window and so on,""")
 
-# The game uses a screen-sized drawable underneath UIKit overlay layers.
-# Both the compositor and EAGL must agree on which layer owns the swap.
-edit('src/frameworks/core_animation/ca_eagl_layer.rs',
-     '    let mut layer: id = msg![env; top_window layer];',
-     """    let mut layer: id = msg![env; top_window layer];
-    if env.bundle.bundle_identifier() == "com.gameloft.ZombieInfection" {
-        let class: Class = msg_class![env; CAEAGLLayer class];
-        let mut pending = vec![layer];
-        while let Some(candidate) = pending.pop() {
-            let host: &CALayerHostObject = env.objc.borrow(candidate);
-            if host.hidden || host.opacity <= 0.0 { continue; }
-            pending.extend(host.sublayers.iter().copied());
-            let size = host.bounds.size;
-            if size.width == 320.0 && size.height == 480.0
-                && msg![env; candidate isKindOfClass:class] {
-                return candidate;
+
+# Copy the completed RGBA surface into a UIKit-owned image without relying
+# on the compositor's GL context or the guest alpha channel.
+edit('src/frameworks/opengles/eagl.rs',
+     """            present_pixels(
+                env,
+                drawable,
+                pixels_vec,""",
+     """            #[cfg(target_os = "ios")]
+            if std::env::var_os("LEGACYHLE_SURFACE").is_some() {
+                extern "C" { fn legacy_surface(p: *const u8, width: u32, height: u32); }
+                env.on_parent_stack_in_coroutine(|_, _| unsafe {
+                    legacy_surface(pixels_vec.as_ptr(), width, height);
+                });
+            }
+            present_pixels(
+                env,
+                drawable,
+                pixels_vec,""")
+edit('src/gles/gles1_native.rs',
+     'if !self.pvrtc_native && !payload.is_empty() {',
+     'if (!self.pvrtc_native || std::env::var_os("LEGACYHLE_SURFACE").is_some()) && !payload.is_empty() {')
+
+# Route Unity's guest UITextField through a real, visible iOS editor.
+for action,active in [('start','true'),('stop','false')]:
+    original=f'    env.on_parent_stack_in_coroutine(|window, _| window.{action}_text_input());'
+    edit('src/frameworks/uikit/ui_view/ui_control/ui_text_field.rs',original,
+         """    if cfg!(target_os = "ios") && env.bundle.bundle_identifier() == "com.nexon.kartriderrush.iphone" {
+        #[cfg(target_os = "ios")]
+        env.on_parent_stack_in_coroutine(|_, _| {
+            extern "C" { fn legacy_kart_edit(active: bool); }
+            unsafe { legacy_kart_edit("""+active+"""); }
+        });
+    } else {
+    """+original+"""
+    }""")
+
+edit('src/frameworks/uikit.rs',
+     '        let Some(event) = env.window_mut().pop_event() else {',
+     """        #[cfg(target_os = "ios")]
+        if env.current_thread == 0 && env.bundle.bundle_identifier() == "com.nexon.kartriderrush.iphone" {
+            extern "C" { fn legacy_kart_submit(buf: *mut u8, len: usize) -> bool; }
+            let mut buf = [0u8; 256];
+            let responder = env.framework_state.uikit.ui_responder.first_responder;
+            if !responder.is_null() && unsafe { legacy_kart_submit(buf.as_mut_ptr(),buf.len()) } {
+                use ui_view::ui_control::ui_text_field as field;
+                let text = std::ffi::CStr::from_bytes_until_nul(&buf).unwrap().to_string_lossy();
+                let class = msg![env; responder class];
+                let field_class = env.objc.get_known_class("UITextField", &mut env.mem);
+                if env.objc.class_is_subclass_of(class,field_class) {
+                    let empty = crate::frameworks::foundation::ns_string::get_static_str(env, "");
+                    let _: () = msg![env; responder setText:empty];
+                    for ch in text.chars() {
+                        if env.framework_state.uikit.ui_responder.first_responder != responder { break; }
+                        field::handle_text(env, responder, ch.to_string());
+                    }
+                    if env.framework_state.uikit.ui_responder.first_responder == responder {
+                        field::handle_return(env, responder);
+                    }
+                }
             }
         }
-    }""")
+        let Some(event) = env.window_mut().pop_event() else {""")
