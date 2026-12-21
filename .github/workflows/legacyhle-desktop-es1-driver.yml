@@ -1,0 +1,25 @@
+name: LegacyHLE optional desktop native ES1 diagnostic dependency
+on:
+  push:
+    branches: [legacyhle-selftest]
+    paths: [.github/workflows/legacyhle-desktop-es1-driver.yml]
+permissions:
+  contents: read
+jobs:
+  es1:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Collect distribution's GLVND EGL/GLES1 client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgles1
+          mkdir -p es1-driver
+          cp -L /usr/lib/x86_64-linux-gnu/libGLESv1_CM.so.1 es1-driver/
+          cp /usr/share/doc/libgles1/copyright es1-driver/libgles1-copyright.txt
+          ldd es1-driver/libGLESv1_CM.so.1
+          sha256sum es1-driver/libGLESv1_CM.so.1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-es1-driver
+          path: es1-driver/
+          retention-days: 2
