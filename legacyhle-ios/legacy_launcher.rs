@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: MPL-2.0
+use crate::legacy_catalog::{self as catalog, Game};
+use std::{ffi::{c_char,CStr,CString}, path::{Path,PathBuf},thread::{self,JoinHandle},time::Duration};
+extern "C" {
+    fn legacy_ui_set(window:*mut sdl2_sys::SDL_Window,json:*const c_char,status:*const c_char,busy:bool)->bool;
+    fn legacy_ui_import(window:*mut sdl2_sys::SDL_Window,path:*mut c_char,capacity:usize)->bool;
+    fn legacy_ui_play(window:*mut sdl2_sys::SDL_Window)->i32;
+    fn legacy_ui_reload(window:*mut sdl2_sys::SDL_Window)->bool;
+    fn legacy_ui_remove(window:*mut sdl2_sys::SDL_Window);
+}
+pub struct Launch {pub path:PathBuf, pub orientation:&'static str}
+fn ctext(s:&str)->CString {CString::new(s.replace('\0',"")).unwrap()}
+fn update(window:&sdl2::video::Window,games:&[Game],status:&str,busy:bool)->bool {
+    let entries:Vec<_>=games.iter().map(|g|serde_json::json!({
+        "title":g.title,"subtitle":if g.valid {format!("{}  •  {}",g.id,g.version)} else {g.note.clone()},
+        "valid":g.valid
+    })).collect();
+    let json=ctext(&serde_json::to_string(&entries).unwrap_or_else(|_|"[]".to_owned()));
+    let status=ctext(status);
+    unsafe {legacy_ui_set(window.raw(),json.as_ptr(),status.as_ptr(),busy)}
+}
+pub fn show(documents:&Path)->Result<Option<Launch>,String> {
+    let dir=documents.join("Games"); std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+    // SDL already owns UIKit and the UIWindowScene. We only add a temporary
+    // native overlay to its launcher window, never a second UIApplication.
+    let sdl=sdl2::init()?; let video=sdl.video()?;
+    video.gl_attr().set_context_profile(sdl2::video::GLProfile::GLES);
+    video.gl_attr().set_context_version(1,1);
+    let window=video.window("LegacyHLE",768,1024).opengl().allow_highdpi().fullscreen_desktop().build().map_err(|e|e.to_string())?;
+    let mut events=sdl.event_pump()?;
+    let mut games=catalog::list(&dir);
+    let mut notice=String::new();
+    let mut job:Option<JoinHandle<Result<Game,String>>>=None;
+    let mut selecting=false;
+    let mut dirty=true;
+    loop {
+        for event in events.poll_iter() {
+            match event {
+                sdl2::event::Event::Quit{..}=>{unsafe{legacy_ui_remove(window.raw());}return Ok(None);}
+                sdl2::event::Event::AppDidEnterForeground{..}=>{
+                    if job.is_none(){games=catalog::list(&dir);dirty=true;}
+                }
+                sdl2::event::Event::Window{..}=>{dirty=true;}
+                _=>{}
+            }
+        }
+        if crate::ios_landing::sync_launcher_window(&window){dirty=true;}
+        if dirty && update(&window,&games,&notice,job.is_some()){dirty=false;}
+        if job.is_none() {
+            if unsafe{legacy_ui_reload(window.raw())}{games=catalog::list(&dir);notice.clear();dirty=true;}
+            let mut buffer=[0 as c_char;4096];
+            if unsafe{legacy_ui_import(window.raw(),buffer.as_mut_ptr(),buffer.len())} {
+                let path=PathBuf::from(unsafe{CStr::from_ptr(buffer.as_ptr())}.to_string_lossy().into_owned());
+                let dir=dir.clone();
+                notice="正在导入并检查 IPA… / Importing IPA…".to_owned();
+                selecting=false;
+                job=Some(thread::spawn(move||catalog::import(&path,&dir)));
+                dirty=true;
+            } else {
+                let selected=unsafe{legacy_ui_play(window.raw())};
+                if selected>=0 {
+                    if let Some(game)=games.get(selected as usize).filter(|g|g.valid) {
+                        let path=game.path.clone();
+                        selecting=true;
+                        notice="正在检查游戏… / Checking game…".to_owned();
+                        job=Some(thread::spawn(move||catalog::inspect(&path,true)));
+                        dirty=true;
+                    }
+                }
+            }
+        }
+        if job.as_ref().is_some_and(JoinHandle::is_finished) {
+            let result=job.take().unwrap().join().unwrap_or_else(|_|Err("Could not read IPA".into()));
+            match result {
+                Ok(game) if selecting=>{
+                    eprintln!("[LegacyHLE] launch {} ({}) from {}",game.title,game.id,game.path.display());
+                    unsafe{legacy_ui_remove(window.raw());}
+                    // Destroy the temporary SDL window before creating the game window.
+                    drop(events); drop(window); drop(video); drop(sdl);
+                    return Ok(Some(Launch{path:game.path,orientation:game.orientation}));
+                }
+                Ok(game)=>{notice=format!("已导入 / Imported: {}",game.title); games=catalog::list(&dir);}
+                Err(error)=>{notice=error;}
+            }
+            selecting=false;dirty=true;
+        }
+        crate::ios_landing::pump_runloop(0.025);
+        thread::sleep(Duration::from_millis(5));
+    }
+}

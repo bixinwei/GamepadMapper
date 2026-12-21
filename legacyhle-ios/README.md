@@ -1,0 +1,22 @@
+# LegacyHLE 1.0
+Independent iOS 32-bit high-level emulator using the exact DeadSpaceLegacy-iOS
+tag `0.92.6R8.6-IAP-b114` / commit
+`53ee7655269ae29628beaff779d50a2c75f2a8e6`. The core, graphics, audio and
+framework implementation are from that project (HyperHLE / touchHLE). The
+runtime is the project's own ARM interpreter, not iDared32bit or the
+Dead Space-only AOT. No game binary or game IPA is bundled. This is an
+independent derivative, not affiliated with the upstream teams.
+The patch and new code are MPL-2.0. Original author and license notices remain.
+## Usage
+Import a legally obtained unencrypted ARM32 IPA with the native library
+or place it into the app's Files/Games directory. Tap a game to launch.
+Games share the standard per-bundle save directory, touchHLE_sandbox.
+To switch games, close and reopen the host (one real Environment per process).
+Game-specific settings use the inherited touchHLE_options.txt.
+This is a first universal build, with real-device compatibility unverified.
+## Build
+The GitHub Actions job checks out the pinned source, applies patch_upstream.py,
+fetches the original pinned dependencies and uses the upstream macOS build
+script with device-host, universal and cpu-interpreter. No JIT or guest game
+needed. Requires signing / sideloading (or import into an appropriately configured
+LiveContainer). This is not an App Store build.
