@@ -1,0 +1,24 @@
+name: LegacyHLE diagnostic runtime dependencies
+on:
+  push:
+    branches: [legacyhle-selftest]
+    paths: [.github/workflows/legacyhle-desktop-runtime-deps.yml]
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Package official Ubuntu sndio dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsndio-dev
+          mkdir -p runtime-deps
+          cp -L /usr/lib/x86_64-linux-gnu/libsndio.so.7 runtime-deps/
+          cp /usr/share/doc/libsndio*/copyright runtime-deps/ || true
+          ldd runtime-deps/libsndio.so.7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LegacyHLE-runtime-deps
+          path: runtime-deps/
+          retention-days: 7
