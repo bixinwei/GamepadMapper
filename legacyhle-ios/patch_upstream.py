@@ -35,6 +35,7 @@ s=s[:start]+'''        loop {
         eprintln!("[LegacyHLE] bundle={} compatibility={}",game.id, game.compatibility);
         if game.id == "com.gameloft.ZombieInfection" && !game.compatibility {
             std::env::set_var("LEGACYHLE_SURFACE","1");
+            args.push("--fix-texture-min-filter".to_owned());
         } else {
             std::env::remove_var("LEGACYHLE_SURFACE");
         }
@@ -91,7 +92,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.5'").replace("BUILD='114'","BUILD='6'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.6'").replace("BUILD='114'","BUILD='7'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -107,7 +108,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.5','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.6','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 
@@ -321,3 +322,77 @@ edit('src/frameworks/uikit.rs',
             }
         }
         let Some(event) = env.window_mut().pop_event() else {""")
+
+# iOS tile renderers can discard the pending pass when switching FBOs.
+# Read the app-owned drawable before rebinding it to a second FBO.
+edit('src/frameworks/opengles/eagl.rs',
+     '    // Reuse the context-owned source FBO, but reattach the renderbuffer every',
+     """    if old_framebuffer != 0 && std::env::var_os("LEGACYHLE_SURFACE").is_some() {
+        let target = gles11::FRAMEBUFFER_OES;
+        let mut name = 0;
+        let mut kind = 0;
+        gles.GetFramebufferAttachmentParameterivOES(target, gles11::COLOR_ATTACHMENT0_OES,
+            gles11::FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE_OES, &mut kind);
+        if kind != 0 {
+            gles.GetFramebufferAttachmentParameterivOES(target, gles11::COLOR_ATTACHMENT0_OES,
+                gles11::FRAMEBUFFER_ATTACHMENT_OBJECT_NAME_OES, &mut name);
+        }
+        let status = gles.CheckFramebufferStatusOES(target);
+        let matches = kind as GLenum == gles11::RENDERBUFFER_OES && name as GLuint == renderbuffer;
+        let mut viewport = [0i32; 4];
+        gles.GetIntegerv(gles11::VIEWPORT, viewport.as_mut_ptr());
+        log_once!("[LegacyHLE] active FBO={} kind={:#x} color={} drawable={} status={:#x} viewport={:?}",
+            old_framebuffer, kind, name, renderbuffer, status, viewport);
+        if status == gles11::FRAMEBUFFER_COMPLETE_OES && matches && width > 0 && height > 0 {
+            let pack = get_int(gles, gles11::PACK_ALIGNMENT);
+            gles.PixelStorei(gles11::PACK_ALIGNMENT, 1);
+            pixel_buffer.resize(width as usize * height as usize * 4, 0);
+            gles.Finish();
+            gles.ReadPixels(0,0,width,height,gles11::RGBA,gles11::UNSIGNED_BYTE,pixel_buffer.as_mut_ptr().cast());
+            gles.PixelStorei(gles11::PACK_ALIGNMENT, pack);
+            if gles.GetError() == gles11::NO_ERROR {
+                return (pixel_buffer, width_u32, height_u32, cached_framebuffer.unwrap_or(0));
+            }
+        }
+    }
+    // Reuse the context-owned source FBO, but reattach the renderbuffer every""")
+edit('src/frameworks/opengles/eagl.rs',
+     '                extern "C" { fn legacy_surface(p: *const u8, width: u32, height: u32); }',
+     """                static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                let n = PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if matches!(n,0|1|5|30|60|120|300) || n % 600 == 599 {
+                    let lit = pixels_vec.chunks_exact(4).filter(|p| p[0].max(p[1]).max(p[2])>8).count();
+                    eprintln!("[LegacyHLE] frame={} rgb_nonblack={}/{}",n,lit,pixels_vec.len()/4);
+                }
+                extern "C" { fn legacy_surface(p: *const u8, width: u32, height: u32); }""")
+edit('src/gles/gles1_native.rs',
+     '        gles11::FramebufferRenderbufferOES(target, attachment, renderbuffertarget, renderbuffer);',
+     """        gles11::FramebufferRenderbufferOES(target, attachment, renderbuffertarget, renderbuffer);
+        if std::env::var_os("LEGACYHLE_SURFACE").is_some() {
+            let mut fb = 0;
+            gles11::GetIntegerv(gles11::FRAMEBUFFER_BINDING_OES, &mut fb);
+            let status = gles11::CheckFramebufferStatusOES(target);
+            static ATTACH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            if ATTACH.fetch_add(1, Ordering::Relaxed) < 12 {
+                log!("[LegacyHLE] framebuffer={} attached {:#x} rb={} status={:#x}",fb,attachment,renderbuffer,status);
+            }
+        }""")
+edit('src/gles/gles1_native.rs',
+     '            gles11::DrawElements(mode, count, type_, indices);',
+     """            gles11::DrawElements(mode, count, type_, indices);
+            if std::env::var_os("LEGACYHLE_SURFACE").is_some() {
+                static PROBE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                let n = PROBE.fetch_add(1, Ordering::Relaxed);
+                if matches!(n,0|1|5|120|600|1200|3600) {
+                    let mut fb=0;
+                    let mut viewport=[0;4];
+                    let mut pixel=[0u8;4];
+                    let mut projection=[0.0f32;16];
+                    gles11::GetIntegerv(gles11::FRAMEBUFFER_BINDING_OES,&mut fb);
+                    gles11::GetIntegerv(gles11::VIEWPORT,viewport.as_mut_ptr());
+                    gles11::GetFloatv(gles11::PROJECTION_MATRIX,projection.as_mut_ptr());
+                    gles11::ReadPixels(viewport[0]+viewport[2]/2,viewport[1]+viewport[3]/2,1,1,
+                        gles11::RGBA,gles11::UNSIGNED_BYTE,pixel.as_mut_ptr().cast());
+                    log!("[LegacyHLE] draw={} fb={} viewport={:?} centre={:?} projection={:?}",n,fb,viewport,pixel,projection);
+                }
+            }""")
