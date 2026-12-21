@@ -1,4 +1,4 @@
-# LegacyHLE 1.0.4
+# LegacyHLE 1.0.5
 Independent iOS 32-bit high-level emulator using the exact DeadSpaceLegacy-iOS
 tag `0.92.6R8.6-IAP-b114` / commit
 `53ee7655269ae29628beaff779d50a2c75f2a8e6`. The core, graphics, audio and
@@ -23,7 +23,7 @@ LiveContainer). This is not an App Store build.
 
 ## 1.0.1 diagnostics and compatibility
 - ZIP symbolic links inside the app bundle resolve as bounded virtual aliases, not host file links. Malformed, missing or external targets are skipped with diagnostics.
-- Auto selects a composition/native GLES1 compatibility profile for Zombie Infection; Standard and Compatibility can be manually selected. The SDL video subsystem survives launcher-to-game handoff. Real device behavior is not yet confirmed.
+- Zombie Infection uses an opaque UIKit display surface in Auto and Standard. Compatibility retains the original compositor. The SDL video subsystem survives launcher-to-game handoff. Real device behavior is not yet confirmed.
 - Diagnostics stay on the device in Documents/host-log.txt.
 
 ## 1.0.2 real-device diagnostics

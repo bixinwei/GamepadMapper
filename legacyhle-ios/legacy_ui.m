@@ -20,14 +20,56 @@ extern void legacy_request_stop(void);
 }
 @end
 
-static char closeButtonKey;
+@interface LegacyHUD : UIWindow <UITextFieldDelegate>
+@property(nonatomic, retain) UITextField *editor;
+@property(nonatomic, retain) UIImageView *surface;
+@property(nonatomic, retain) UIWindow *game;
+@property(nonatomic, copy) NSString *submitted;
+@end
+static LegacyHUD *hud;
+@implementation LegacyHUD
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *view = [super hitTest:point withEvent:event];
+    return view == self || view == self.rootViewController.view ? nil : view;
+}
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+    if (!field.text.length) return NO;
+    self.submitted = field.text;
+    [field resignFirstResponder];
+    field.hidden = YES;
+    [self.game makeKeyWindow];
+    return YES;
+}
+- (void)dealloc {
+    [_game release]; [_editor release]; [_submitted release]; [_surface release];
+    [super dealloc];
+}
+@end
 
+void legacy_hud_remove(void) {
+    [hud.editor resignFirstResponder];
+    hud.hidden = YES;
+    hud.rootViewController = nil;
+    [hud release]; hud = nil;
+}
 void legacy_close_attach(SDL_Window *sdl) {
     @autoreleasepool {
         UIWindow *window = touchhle_ios_window(sdl);
-        UIView *root = window;
-        if (!root || objc_getAssociatedObject(window, &closeButtonKey)) return;
-
+        if (!window.windowScene || hud) return;
+        hud = [[LegacyHUD alloc] initWithWindowScene:window.windowScene];
+        hud.game = window;
+        hud.frame = window.windowScene.coordinateSpace.bounds;
+        hud.windowLevel = UIWindowLevelNormal + 20;
+        hud.backgroundColor = UIColor.clearColor;
+        hud.rootViewController = [[[UIViewController alloc] init] autorelease];
+        UIView *root = hud.rootViewController.view;
+        root.backgroundColor = UIColor.clearColor;
+        hud.surface = [[[UIImageView alloc] initWithFrame:root.bounds] autorelease];
+        hud.surface.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        hud.surface.contentMode = UIViewContentModeScaleAspectFit;
+        hud.surface.userInteractionEnabled = NO;
+        [root addSubview:hud.surface];
+        hud.hidden = NO;
         LegacyCloseButton *button = [[[LegacyCloseButton alloc] initWithFrame:CGRectZero] autorelease];
         button.translatesAutoresizingMaskIntoConstraints = NO;
         button.backgroundColor = [UIColor colorWithWhite:0 alpha:0.62];
@@ -46,7 +88,63 @@ void legacy_close_attach(SDL_Window *sdl) {
             [button.widthAnchor constraintEqualToConstant:44],
             [button.heightAnchor constraintEqualToConstant:44],
         ]];
-        objc_setAssociatedObject(window, &closeButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+void legacy_kart_edit(bool active) {
+    if (!active) {
+        [hud.editor resignFirstResponder];
+        hud.editor.hidden = YES;
+        if (hud.isKeyWindow) [hud.game makeKeyWindow];
+        hud.submitted = nil;
+        return;
+    }
+    if (!hud.editor) {
+        UITextField *field = [[[UITextField alloc] initWithFrame:CGRectZero] autorelease];
+        hud.editor = field;
+        field.delegate = hud;
+        field.translatesAutoresizingMaskIntoConstraints = NO;
+        field.borderStyle = UITextBorderStyleRoundedRect;
+        field.placeholder = @"Player name";
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.keyboardType = UIKeyboardTypeASCIICapable;
+        field.returnKeyType = UIReturnKeyDone;
+        field.enablesReturnKeyAutomatically = YES;
+        UIView *root = hud.rootViewController.view;
+        [root addSubview:field];
+        [NSLayoutConstraint activateConstraints:@[
+            [field.topAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.topAnchor constant:8],
+            [field.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
+            [field.widthAnchor constraintEqualToAnchor:root.widthAnchor multiplier:0.5],
+            [field.heightAnchor constraintEqualToConstant:38]
+        ]];
+    }
+    hud.editor.hidden = NO;
+    [hud makeKeyWindow];
+    [hud.editor becomeFirstResponder];
+}
+bool legacy_kart_submit(char *buffer, size_t size) {
+    if (!hud.submitted) return false;
+    if (![hud.submitted getCString:buffer maxLength:size encoding:NSUTF8StringEncoding]) return false;
+    hud.submitted = nil;
+    return true;
+}
+void legacy_surface(const unsigned char *pixels, unsigned w, unsigned h) {
+    if (!hud || !pixels || !w || !h) return;
+    @autoreleasepool {
+        CFDataRef data = CFDataCreate(NULL, pixels, (CFIndex)w*h*4);
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGImageRef frame = CGImageCreate(w,h,8,32,w*4,space,kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big,provider,NULL,false,kCGRenderingIntentDefault);
+        if (frame) {
+            BOOL landscape = hud.bounds.size.width > hud.bounds.size.height;
+            UIImageOrientation orientation = landscape && w<h ? UIImageOrientationRightMirrored : UIImageOrientationDownMirrored;
+            hud.surface.image = [UIImage imageWithCGImage:frame scale:1 orientation:orientation];
+            CGImageRelease(frame);
+        }
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(provider);
+        CFRelease(data);
     }
 }
 
