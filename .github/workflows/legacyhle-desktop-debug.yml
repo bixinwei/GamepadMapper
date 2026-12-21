@@ -2,7 +2,7 @@ name: LegacyHLE private guest diagnostic host (Linux)
 on:
   push:
     branches: [legacyhle-selftest]
-    paths: [.github/workflows/legacyhle-desktop-debug.yml, legacyhle-selftest/patch_vfp.py]
+    paths: [.github/workflows/legacyhle-desktop-debug.yml, legacyhle-ios/patch_vfp.py, legacyhle-ios/patch_upstream.py]
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,8 +30,6 @@ jobs:
         run: |
           python3 legacyhle-ios/patch_upstream.py upstream
           python3 legacyhle-selftest/patch_for_ci.py upstream
-          python3 legacyhle-selftest/patch_vfp.py upstream
-          python3 legacyhle-selftest/patch_present.py upstream
           cd upstream
           # The public iOS snapshot omits two desktop-only text templates.
           mkdir -p touchHLE_apps

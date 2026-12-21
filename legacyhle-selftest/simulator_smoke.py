@@ -31,6 +31,7 @@ def smoke(root,app,*,device_family='universal'):
     bundle=info['CFBundleIdentifier']
     simlist=json.loads(cmd(['xcrun','simctl','list','devices','available','-j']))['devices']
     runtimes=json.loads(cmd(['xcrun','simctl','list','runtimes','-j']))['runtimes']
+    models=json.loads(cmd(['xcrun','simctl','list','devicetypes','-j']))['devicetypes']
     choices=[]
     preferred_model=os.environ.get('LEGACYHLE_QA_DEVICE_NAME','iPhone 16 Pro Max')
     requested_runtime=os.environ.get('LEGACYHLE_QA_RUNTIME')
@@ -39,6 +40,9 @@ def smoke(root,app,*,device_family='universal'):
         if not runtime.get('isAvailable') or 'iOS' not in runtime['identifier']:continue
         version=tuple(int(x) for x in runtime['version'].split('.'))
         if requested_version and version[:2]!=requested_version[:2]:continue
+        for model in models:
+            if model['name']==preferred_model:
+                choices.append((version==requested_version,version,3,preferred_model,model['identifier'],runtime['identifier']))
         for d in simlist.get(runtime['identifier'],[]):
             if d.get('isAvailable',True) and d['name'].startswith('iPhone') and d.get('deviceTypeIdentifier'):
                 priority=2 if d['name']==preferred_model else (1 if 'Pro Max' in d['name'] else 0)
@@ -66,7 +70,7 @@ def smoke(root,app,*,device_family='universal'):
             sc('bootstatus',udid,'-b',timeout=240)
         else:
             print(f'Reusing booted QA simulator {udid}',flush=True)
-        sc('terminate',udid,bundle,check=False)
+        if existing:sc('terminate',udid,bundle,check=False)
         cmd(['codesign','--force','--sign','-','--timestamp=none',app])
         sc('install',udid,app,timeout=240)
         container=pathlib.Path(sc('get_app_container',udid,bundle,'data'))

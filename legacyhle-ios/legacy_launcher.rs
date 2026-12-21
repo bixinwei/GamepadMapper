@@ -10,9 +10,29 @@ extern "C" {
     fn legacy_ui_remove(window:*mut sdl2_sys::SDL_Window);
 }
 pub struct Launch {pub path:PathBuf, pub orientation:&'static str, pub id:String, pub compatibility:bool, _video:sdl2::VideoSubsystem, _sdl:sdl2::Sdl}
+use std::sync::atomic::{AtomicBool, Ordering};
+static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
+static STOP_READY: AtomicBool = AtomicBool::new(false);
+
 #[no_mangle]
-pub extern "C" fn legacy_guest_frame_count()->u64 {
-    crate::window::DS_FRAME_COUNTER.load(std::sync::atomic::Ordering::Relaxed)
+pub extern "C" fn legacy_request_stop() {
+    STOP_REQUESTED.store(true, Ordering::Release);
+}
+
+pub(crate) fn stop_pending() -> bool {
+    STOP_REQUESTED.load(Ordering::Acquire)
+}
+
+pub(crate) fn take_stop_request() -> bool {
+    STOP_REQUESTED.swap(false, Ordering::AcqRel)
+}
+
+pub(crate) fn finish_stop() {
+    STOP_READY.store(true, Ordering::Release);
+}
+
+pub(crate) fn stop_ready() -> bool {
+    STOP_READY.swap(false, Ordering::AcqRel)
 }
 fn ctext(s:&str)->CString {CString::new(s.replace('\0',"")).unwrap()}
 fn update(window:&sdl2::video::Window,games:&[Game],status:&str,busy:bool)->bool {
@@ -25,6 +45,11 @@ fn update(window:&sdl2::video::Window,games:&[Game],status:&str,busy:bool)->bool
     unsafe {legacy_ui_set(window.raw(),json.as_ptr(),status.as_ptr(),busy)}
 }
 pub fn show(documents:&Path)->Result<Option<Launch>,String> {
+    STOP_REQUESTED.store(false, Ordering::Release);
+    STOP_READY.store(false, Ordering::Release);
+    crate::window::DS_FRAME_COUNTER.store(0, Ordering::Relaxed);
+    std::env::remove_var("LEGACYHLE_GUEST_ORIENTATION");
+    sdl2::hint::set("SDL_IOS_ORIENTATIONS", "LandscapeLeft LandscapeRight Portrait");
     let dir=documents.join("Games"); std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
     // SDL already owns UIKit and the UIWindowScene. We only add a temporary
     // native overlay to its launcher window, never a second UIApplication.
@@ -80,7 +105,7 @@ pub fn show(documents:&Path)->Result<Option<Launch>,String> {
             let result=job.take().unwrap().join().unwrap_or_else(|_|Err("Could not read IPA".into()));
             match result {
                 Ok(game) if selecting=>{
-                    let compatibility=mode==2 || (mode==0 && game.id.eq_ignore_ascii_case("com.gameloft.ZombieInfection"));
+                    let compatibility=mode==2 || (mode==0 && game.id.eq_ignore_ascii_case("jp.co.capcom.biovscn"));
                     let offset=std::fs::metadata(documents.join("host-log.txt")).map(|m|m.len()).unwrap_or(0);
                     let report=serde_json::json!({"title":game.title,"id":game.id,"version":game.version,"orientation":game.orientation,
                         "compatibility":compatibility,"mode":mode,"log_offset":offset});

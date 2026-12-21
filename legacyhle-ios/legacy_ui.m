@@ -2,231 +2,52 @@
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
-#import <Security/Security.h>
 #include "SDL.h"
 #include <stdbool.h>
 #include <string.h>
 extern UIWindow *touchhle_ios_window(SDL_Window *);
 
-// The report endpoint is fixed to the owner's test repository. Never include
-// a game, save file, account credential or unsanitized host path.
-static NSString * const ReportAPI=@"https://api.github.com/repos/bixinwei/GamepadMapper/issues";
-static NSString * const ReportWeb=@"https://github.com/bixinwei/GamepadMapper/issues/new";
-static NSString *Redact(NSString *s, NSString *pattern, NSString *replacement) {
-    NSRegularExpression *r=[NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
-    return r?[r stringByReplacingMatchesInString:s options:0 range:NSMakeRange(0,s.length) withTemplate:replacement]:s;
-}
-static NSString *ReportTail(NSString *s, NSUInteger limit) {
-    if(s.length<=limit)return s;
-    NSRange range=[s rangeOfComposedCharacterSequencesForRange:NSMakeRange(s.length-limit,limit)];
-    return [s substringWithRange:range];
-}
-static NSString *ReportHead(NSString *s, NSUInteger limit) {
-    if(s.length<=limit)return s;
-    return [s substringWithRange:[s rangeOfComposedCharacterSequencesForRange:NSMakeRange(0,limit)]];
-}
-static NSString *ReportSanitize(NSString *log) {
-    log=[log stringByReplacingOccurrencesOfString:NSHomeDirectory() withString:@"<APP_HOME>"];
-    log=Redact(log,@"(?im)^.*(?:authorization|password|passwd|secret|access.token|github_pat_|ghp_|gho_|ghs_|ghu_|bearer ).*$",@"<redacted credential line>");
-    log=Redact(log,@"(?i)(?:/private)?/var/(?:mobile|containers|root)/[^\\s\\\"'<>]+",@"<HOST_PATH>");
-    log=Redact(log,@"(?i)[A-F0-9]{8}-(?:[A-F0-9]{4}-){3}[A-F0-9]{12}",@"<UUID>");
-    log=Redact(log,@"(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}",@"<EMAIL>");
-    log=Redact(log,@"(?i)https?://[^\\s\\\"'<>]+",@"<URL>");
-    return [log stringByReplacingOccurrencesOfString:@"```" withString:@"'''"];
-}
-static NSString *ReadLogSlice(NSFileHandle *file,unsigned long long offset,NSUInteger count) {
-    [file seekToFileOffset:offset];
-    NSData *data=[file readDataOfLength:count];
-    for(NSUInteger first=0;first<4 && first<data.length;first++) {
-        for(NSUInteger last=0;last<4 && first+last<data.length;last++) {
-            NSString *s=[[[NSString alloc]initWithBytes:(const char *)data.bytes+first length:data.length-first-last encoding:NSUTF8StringEncoding]autorelease];
-            if(s)return s;
-        }
-    }
-    return @"";
-}
-extern uint64_t legacy_guest_frame_count(void);
-static NSString *ReportBody(BOOL compact,NSUInteger budget) {
-    NSString *docs=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
-    NSString *path=[docs stringByAppendingPathComponent:@"host-log.txt"];
-    NSData *metadata=[NSData dataWithContentsOfFile:[docs stringByAppendingPathComponent:@"legacy-last-launch.json"]];
-    NSDictionary *game=nil;
-    if(metadata.length>0 && metadata.length<65536) {
-        id parsed=[NSJSONSerialization JSONObjectWithData:metadata options:0 error:nil];
-        if([parsed isKindOfClass:NSDictionary.class])game=parsed;
-    }
-    NSString *name=ReportHead([game[@"title"] description]?:@"Unknown",80);
-    NSString *identity=ReportHead([game[@"id"] description]?:@"Unknown",120);
-    NSString *version=ReportHead([game[@"version"] description]?:@"?",32);
-    NSString *orientation=ReportHead([game[@"orientation"] description]?:@"?",24);
-    NSString *header=[NSString stringWithFormat:@"LegacyHLE 1.0.2 | iOS %@\nGame: %@ (%@) %@\nProfile: %@; orientation=%@; current-process present calls=%llu\n",
-        UIDevice.currentDevice.systemVersion,name,identity,version,
-        [game[@"compatibility"] boolValue]?@"Compatibility":@"Standard",orientation,(unsigned long long)legacy_guest_frame_count()];
-    header=ReportSanitize(header);
-    NSString *log=@"No host log was available.";
-    @try {
-        NSFileHandle *f=[NSFileHandle fileHandleForReadingAtPath:path];
-        if(f) {
-            unsigned long long end=[f seekToEndOfFile];
-            unsigned long long offset=[game[@"log_offset"] unsignedLongLongValue];
-            if(!game || offset>end)offset=end>65536?end-65536:0;
-            unsigned long long tailStart=end>65536?MAX(offset,end-65536):offset;
-            if(tailStart>offset) {
-                NSUInteger first=(NSUInteger)MIN((unsigned long long)24000,tailStart-offset);
-                log=[NSString stringWithFormat:@"%@\n[...middle omitted...]\n%@",ReadLogSlice(f,offset,first),ReadLogSlice(f,tailStart,65536)];
-            } else log=ReadLogSlice(f,offset,65536);
-            [f closeFile];
-        }
-    } @catch(NSException *e) {}
-    log=ReportSanitize(log);
-    if(!compact) {
-        NSString *body=log.length>28000?[NSString stringWithFormat:@"%@\n[...middle omitted...]\n%@",ReportHead(log,8000),ReportTail(log,20000)]:log;
-        return [NSString stringWithFormat:@"%@\n```text\n%@\n```",header,body];
-    }
-    // Preserve decisive milestones in the URL draft rather than taking only
-    // the tail, which hid the game identity and the reason for the first error.
-    NSMutableString *summary=[NSMutableString string];
-    NSArray *keys=@[@"guest window ready",@"presentRenderbuffer:] first call",@"render loop is alive",
-        @"First glDrawElements",@"audio rate resolved",@"mixer bus rate resolved",@"non_silent=",@"playing=",
-        @"NETWORK ERROR",@"NULL-PAGE READ",@"nil isa",@"panicked at",@"fatal",@"first glTexImage2D",@"[texdbg] glTexImage2D"];
-    for(NSString *key in keys) {
-        NSRange hit=[log rangeOfString:key options:NSCaseInsensitiveSearch|NSBackwardsSearch];
-        if(hit.location==NSNotFound)continue;
-        if([key isEqualToString:@"NULL-PAGE READ"])hit=[log rangeOfString:key options:NSCaseInsensitiveSearch];
-        NSString *line=ReportHead([[log substringWithRange:[log lineRangeForRange:hit]] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet],150);
-        if([summary rangeOfString:line].location!=NSNotFound)continue;
-        if(summary.length+line.length+1>budget)continue;
-        [summary appendFormat:@"%@\n",line];
-    }
-    NSUInteger remaining=budget>summary.length+40?budget-summary.length-40:0;
-    if(remaining>=150)[summary appendFormat:@"--- recent tail ---\n%@",ReportTail(log,remaining)];
-    return [NSString stringWithFormat:@"%@\nCompact report (prioritized milestones)\n```text\n%@\n```",header,summary];
-}
-static NSDictionary *TokenQuery(void) {
-    return @{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
-             (__bridge id)kSecAttrService:@"com.bixinwei.legacyhle.report",
-             (__bridge id)kSecAttrAccount:@"github-issues"};
-}
-static NSString *ReportToken(void) {
-    NSMutableDictionary *q=[NSMutableDictionary dictionaryWithDictionary:TokenQuery()];
-    q[(__bridge id)kSecReturnData]=@YES;
-    CFTypeRef result=NULL;
-    if(SecItemCopyMatching((__bridge CFDictionaryRef)q,&result)!=errSecSuccess||!result)return nil;
-    NSData *data=(NSData *)result;
-    NSString *token=[[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding]autorelease];
-    CFRelease(result);return token;
-}
-static BOOL SaveReportToken(NSString *token) {
-    SecItemDelete((__bridge CFDictionaryRef)TokenQuery());
-    if(!token.length)return YES;
-    NSMutableDictionary *q=[NSMutableDictionary dictionaryWithDictionary:TokenQuery()];
-    q[(__bridge id)kSecValueData]=[token dataUsingEncoding:NSUTF8StringEncoding];
-    q[(__bridge id)kSecAttrAccessible]=(__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
-    return SecItemAdd((__bridge CFDictionaryRef)q,NULL)==errSecSuccess;
-}
-@interface LegacyLogSender:NSObject
-@property(nonatomic,retain) UIWindow *window;
-@property(nonatomic,retain) UIButton *button;
-@property(nonatomic) BOOL sending;
-- (void)place;
-- (void)configure:(UILongPressGestureRecognizer *)gesture;
-- (void)send;
+extern void legacy_request_stop(void);
+
+@interface LegacyCloseButton : UIButton
+- (void)closeGame;
 @end
-@implementation LegacyLogSender
-- (instancetype)init {
-    if(!(self=[super init]))return nil;
-    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
-    b.backgroundColor=[UIColor colorWithRed:.12 green:.30 blue:.56 alpha:.86];
-    b.layer.cornerRadius=18;b.clipsToBounds=YES;
-    [b setTitle:@"Send" forState:UIControlStateNormal];[b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    b.titleLabel.font=[UIFont boldSystemFontOfSize:14];b.accessibilityLabel=@"Send diagnostic log to public GitHub issue";
-    [b addTarget:self action:@selector(send) forControlEvents:UIControlEventTouchUpInside];
-    UILongPressGestureRecognizer *hold=[[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(configure:)]autorelease];
-    [b addGestureRecognizer:hold];self.button=b;
-    [NSTimer scheduledTimerWithTimeInterval:2.0 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
-    return self;
-}
-- (void)tick:(NSTimer *)timer {[self place];}
-- (void)place {
-    UIView *root=self.window.rootViewController.view;
-    if(!root || self.window.hidden){[self.button removeFromSuperview];return;}
-    if(self.button.superview!=root){[self.button removeFromSuperview];[root addSubview:self.button];}
-    UIEdgeInsets safe=root.safeAreaInsets;
-    self.button.frame=CGRectMake(MAX(0,root.bounds.size.width-safe.right-78),MAX(0,root.bounds.size.height-safe.bottom-50),66,36);
-    if(root.subviews.lastObject!=self.button)[root bringSubviewToFront:self.button];
-}
-- (UIViewController *)presenter {
-    UIViewController *vc=self.window.rootViewController;
-    while(vc.presentedViewController&&!vc.presentedViewController.isBeingDismissed)vc=vc.presentedViewController;
-    return vc;
-}
-- (void)alert:(NSString *)title text:(NSString *)message {
-    UIViewController *vc=[self presenter];if(!vc)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-    [vc presentViewController:a animated:YES completion:nil];
-}
-- (void)configure:(UILongPressGestureRecognizer *)gesture {
-    if(gesture.state!=UIGestureRecognizerStateBegan||self.sending)return;
-    UIViewController *vc=[self presenter];if(!vc)return;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"GitHub 日志直传" message:@"一次设置仓库 Issues 写权限 Token，之后点击 Send 直接提交公开日志。留空保存可清除 Token。未设置时打开预填 GitHub Issue。" preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"GitHub fine-grained token";f.secureTextEntry=YES;f.autocorrectionType=UITextAutocorrectionTypeNo;f.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
-        NSString *token=[a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if(!SaveReportToken(token))[self alert:@"无法保存" text:@"Keychain 不可用，可继续用 GitHub 网页提交。"];
-    }]];
-    [vc presentViewController:a animated:YES completion:nil];
-}
-- (void)draft {
-    NSURLComponents *c=[NSURLComponents componentsWithString:ReportWeb];
-    for(NSInteger budget=1900;budget>=300;budget-=200) {
-        NSString *body=ReportBody(YES,(NSUInteger)budget);
-        c.queryItems=@[[NSURLQueryItem queryItemWithName:@"title" value:@"LegacyHLE 1.0.2 diagnostic"],[NSURLQueryItem queryItemWithName:@"body" value:body]];
-        if(c.URL.absoluteString.length<=6500)break;
-    }
-    [UIApplication.sharedApplication openURL:c.URL options:@{} completionHandler:^(BOOL ok){
-        if(!ok)[self alert:@"Send" text:@"无法打开 GitHub。请检查网络或浏览器。"];
-    }];
-}
-- (void)send {
-    if(self.sending)return;
-    NSString *token=ReportToken();
-    if(!token.length){[self draft];return;}
-    NSString *body=ReportBody(NO,0);
-    self.sending=YES;[self.button setTitle:@"…" forState:UIControlStateNormal];
-    NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:ReportAPI] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:20];
-    req.HTTPMethod=@"POST";
-    [req setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
-    [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
-    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    req.HTTPBody=[NSJSONSerialization dataWithJSONObject:@{@"title":@"LegacyHLE 1.0.2 diagnostic",@"body":body} options:0 error:nil];
-    NSURLSessionDataTask *task=[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){
-        NSInteger code=[(NSHTTPURLResponse *)response statusCode];
-        dispatch_async(dispatch_get_main_queue(),^{
-            self.sending=NO;[self.button setTitle:@"Send" forState:UIControlStateNormal];
-            if(!error && code==201){
-                NSDictionary *json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-                [self alert:@"已上传" text:[NSString stringWithFormat:@"GitHub Issue #%@ 已创建。",json[@"number"]?:@"?"]];
-            } else {
-                [self alert:@"上传失败" text:[NSString stringWithFormat:@"HTTP %ld。长按 Send 可更新 Token；清除 Token 后可使用网页提交。",(long)code]];
-            }
-        });
-    }];
-    [task resume];
+
+@implementation LegacyCloseButton
+- (void)closeGame {
+    self.enabled = NO;
+    legacy_request_stop();
 }
 @end
-static LegacyLogSender *sender;
-void legacy_log_attach(SDL_Window *sdl) {
+
+static char closeButtonKey;
+
+void legacy_close_attach(SDL_Window *sdl) {
     @autoreleasepool {
-        UIWindow *window=touchhle_ios_window(sdl);
-        if(!window)return;
-        if(!sender)sender=[[LegacyLogSender alloc]init];
-        sender.window=window;[sender place];
+        UIWindow *window = touchhle_ios_window(sdl);
+        UIView *root = window;
+        if (!root || objc_getAssociatedObject(window, &closeButtonKey)) return;
+
+        LegacyCloseButton *button = [[[LegacyCloseButton alloc] initWithFrame:CGRectZero] autorelease];
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        button.backgroundColor = [UIColor colorWithWhite:0 alpha:0.62];
+        button.layer.cornerRadius = 22;
+        button.tintColor = UIColor.whiteColor;
+        UIImageSymbolConfiguration *symbol = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
+        [button setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:symbol] forState:UIControlStateNormal];
+        button.accessibilityLabel = @"结束游戏并返回游戏库";
+        button.accessibilityIdentifier = @"LegacyHLE.CloseGame";
+        [button addTarget:button action:@selector(closeGame) forControlEvents:UIControlEventTouchUpInside];
+        [root addSubview:button];
+        UILayoutGuide *safe = root.safeAreaLayoutGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [button.topAnchor constraintEqualToAnchor:safe.topAnchor constant:6],
+            [button.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-8],
+            [button.widthAnchor constraintEqualToConstant:44],
+            [button.heightAnchor constraintEqualToConstant:44],
+        ]];
+        objc_setAssociatedObject(window, &closeButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-}
-static void legacy_log_detach(UIWindow *window) {
-    if(sender.window==window){sender.window=nil;[sender.button removeFromSuperview];}
 }
 
 @interface LegacyLibrary : UIView <UITableViewDataSource,UITableViewDelegate,UIDocumentPickerDelegate>
@@ -333,7 +154,7 @@ bool legacy_ui_set(SDL_Window *sdl,const char *json,const char *status,bool busy
         NSString *notice=[NSString stringWithUTF8String:status];
         view.status.text=notice.length?notice:(view.games.count?@"点击游戏启动  ·  文件共享：Games 文件夹":@"暂无游戏。点击“导入 IPA”或将文件放入 Games 文件夹。");
         view.mode.enabled=!busy;
-        [view.table reloadData];legacy_log_attach(sdl);return true;
+        [view.table reloadData];return true;
     }
 }
 bool legacy_ui_import(SDL_Window *sdl,char *path,size_t capacity) {
@@ -352,5 +173,5 @@ bool legacy_ui_reload(SDL_Window *sdl) {
     LegacyLibrary *v=legacyOverlay(sdl);BOOL should=v.refresh;v.refresh=NO;return should;
 }
 void legacy_ui_remove(SDL_Window *sdl) {
-    @autoreleasepool {UIWindow *window=touchhle_ios_window(sdl);legacy_log_detach(window);[legacyOverlay(sdl) removeFromSuperview];if(window)objc_setAssociatedObject(window,&legacyKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+    @autoreleasepool {UIWindow *window=touchhle_ios_window(sdl);[legacyOverlay(sdl) removeFromSuperview];if(window)objc_setAssociatedObject(window,&legacyKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
 }
