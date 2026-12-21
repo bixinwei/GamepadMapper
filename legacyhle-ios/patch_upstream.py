@@ -33,15 +33,15 @@ s=s[:start]+'''        loop {
         eprintln!("[LegacyHLE] attempting guest {}", game.path.display());
         let mut args = vec!["LegacyHLE".to_owned(),game.path.to_string_lossy().into_owned()];
         eprintln!("[LegacyHLE] bundle={} compatibility={}",game.id, game.compatibility);
-        if game.id == "com.gameloft.ZombieInfection" && !game.compatibility {
+        if !game.compatibility {
             std::env::set_var("LEGACYHLE_SURFACE","1");
             args.push("--fix-texture-min-filter".to_owned());
         } else {
             std::env::remove_var("LEGACYHLE_SURFACE");
         }
-        if game.compatibility || game.id == "com.gameloft.ZombieInfection" {
-            args.push("--force-composition".to_owned());
-        }
+        // Use the same guest renderbuffer path for ES1 and ES2. Compatibility
+        // retains Core Animation compositing without the opaque UIKit surface.
+        args.push("--force-composition".to_owned());
         eprintln!("[LegacyHLE] starting guest CPU and renderer");
         unsafe { touchhle_ios_audio_begin() };
         let result = touchHLE::main(args.into_iter());
@@ -92,7 +92,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.7'").replace("BUILD='114'","BUILD='8'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.8'").replace("BUILD='114'","BUILD='9'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -108,7 +108,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.7','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.8','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 
@@ -455,7 +455,23 @@ edit(url_connection, '    release(env, delegate);\n    env.objc.dealloc_object',
 edit('src/gles/gles1_native.rs',
      '        gles11::VertexPointer(size, type_, stride, pointer)\n',
      '''        gles11::VertexPointer(size, type_, stride, pointer);
-        if std::env::var_os("LEGACYHLE_SURFACE").is_some() && !pointer.is_null() {
+        // The null client-memory case returned above. With a VBO bound,
+        // a null pointer here is the valid byte offset zero.
+        #[cfg(target_os = "ios")]
+        if (2..=4).contains(&size) && stride >= 0
+            && matches!(type_, 0x1400 | 0x1402 | 0x1406 | 0x140c)
+        {
             gles11::EnableClientState(gles11::VERTEX_ARRAY);
         }
 ''')
+
+
+# The native iOS ES2 context uses the OES token for vertex half floats.
+# Keep desktop translation to the GL3 token on other hosts.
+edit('src/gles/gles2_native.rs',
+     '        let type_ = if type_ == GL_HALF_FLOAT_OES {',
+     '        let type_ = if !cfg!(target_os = "ios") && type_ == GL_HALF_FLOAT_OES {')
+# Match the software texture path used on drivers without IMG PVRTC.
+edit('src/gles/gles2_native.rs',
+     'if !self.pvrtc_native && !data.is_null() && image_size > 0 {',
+     'if (!self.pvrtc_native || std::env::var_os("LEGACYHLE_SURFACE").is_some()) && !data.is_null() && image_size > 0 {')
