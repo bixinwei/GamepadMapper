@@ -112,3 +112,15 @@ mod legacy_vmov_regression_tests {
 }
 """
 p.write_text(s)
+
+
+# PLD is a cache hint. Both add and subtract offsets are legal, and
+# neither performs a guest-visible load. Require the reserved Rt = 15.
+arm = p.with_name("arm.rs")
+source = arm.read_text()
+old = "if (insn & 0xfff0_0000) == 0xf550_0000 {"
+new = """if (insn & 0xff70_f000) == 0xf550_f000
+            || (insn & 0xff70_f010) == 0xf750_f000
+        {"""
+assert source.count(old) == 1
+arm.write_text(source.replace(old, new))
