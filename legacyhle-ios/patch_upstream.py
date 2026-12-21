@@ -431,8 +431,13 @@ edit(url_connection, '    notify_delegate_failure(env, this, delegate);', '''   
             let response:id=msg![env; response initWithURL:url MIMEType:nil expectedContentLength:(length as i32) textEncodingName:nil];
             autorelease(env,response);
             ()=msg![env; delegate connection:this didReceiveResponse:response];
-            if !env.objc.borrow::<NSURLConnectionHostObject>(this).cancelled {
-                ()=msg![env; delegate connection:this didReceiveData:data];
+            let bytes:crate::mem::ConstVoidPtr=msg![env; data bytes];
+            for offset in (0..length).step_by(32768) {
+                if env.objc.borrow::<NSURLConnectionHostObject>(this).cancelled { return; }
+                let size=(length-offset).min(32768);
+                let ptr=crate::mem::ConstVoidPtr::from_bits(bytes.to_bits()+offset);
+                let part:id=msg_class![env; NSData dataWithBytes:ptr length:size];
+                ()=msg![env; delegate connection:this didReceiveData:part];
             }
             if !env.objc.borrow::<NSURLConnectionHostObject>(this).cancelled {
                 ()=msg![env; delegate connectionDidFinishLoading:this];
