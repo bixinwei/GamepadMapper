@@ -10,6 +10,40 @@ static __weak UIWindow *repairWindow;
 static __thread unsigned int locationDepth;
 static BOOL installed;
 
+// H5GG places FloatMenu/FloatButton inside the same UIWindow as the game.
+// Checking only the UIWindow therefore flips its button and web-content touches.
+// Inspect the actual hit view as well as the caller-requested coordinate space.
+static BOOL GMProtectedOverlay(UIView *view, UIWindow *window) {
+    for (UIView *v=view; v && v!=window; v=v.superview) {
+        NSString *marker=v.accessibilityIdentifier;
+        if ([marker hasPrefix:@"org.h5gg.livecontainer.overlay."]) return YES;
+        // Older H5GG releases lack the explicit identifier. Verify the exact
+        // class AND distinctive H5GG selectors (also for subclasses), rather
+        // than excluding all web views or UI controls inside the game.
+        for (Class c=object_getClass(v); c && c!=UIView.class; c=class_getSuperclass(c)) {
+            const char *name=class_getName(c);
+            if (!name) continue;
+            if (!strcmp(name,"FloatMenu") &&
+                [v respondsToSelector:NSSelectorFromString(@"setAction:callback:")] &&
+                [v respondsToSelector:NSSelectorFromString(@"evalJS:")]) return YES;
+            if (!strcmp(name,"FloatButton") &&
+                [v respondsToSelector:NSSelectorFromString(@"setIcon:")] &&
+                [v respondsToSelector:NSSelectorFromString(@"setAction:")] &&
+                [v respondsToSelector:NSSelectorFromString(@"keepWindow")]) return YES;
+        }
+    }
+    return NO;
+}
+BOOL GMShouldRepairTouchViews(UIWindow *selected, UIWindow *touchWindow, UIView *source, UIView *destination) {
+    if (!selected || touchWindow!=selected) return NO;
+    if (destination && destination!=selected && destination.window!=selected) return NO;
+    // UITouch.view stays attached to the original hit target for a drag across
+    // the screen. Checking it handles locationInView:nil and previous/precise
+    // position queries, even when H5GG asks for window-relative coordinates.
+    if (GMProtectedOverlay(source,selected) || GMProtectedOverlay(destination,selected)) return NO;
+    return YES;
+}
+
 static CGPoint GMRepairLocation(UITouch *touch,SEL sel,UIView *view,unsigned index) {
     GMTouchLocationIMP original=originals[index];
     if (locationDepth || !NSThread.isMainThread) return original(touch,sel,view);
@@ -19,7 +53,7 @@ static CGPoint GMRepairLocation(UITouch *touch,SEL sel,UIView *view,unsigned ind
     @try {
         // UITouch's location methods use window coordinates for a nil view.
         // Restrict to the selected game window, not GM or keyboard/system windows.
-        if (touch.window!=window || (view && view!=window && view.window!=window)) return original(touch,sel,view);
+        if (!GMShouldRepairTouchViews(window,touch.window,touch.view,view)) return original(touch,sel,view);
         CGRect bounds=window.bounds;
         if (CGRectIsEmpty(bounds)) return original(touch,sel,view);
         CGPoint raw=original(touch,sel,nil);

@@ -84,3 +84,7 @@
 - 手柄连接通知加定期恢复检查，不覆盖游戏自身的 GameController 回调。输入仍由 CADisplayLink 读取（最高请求 120Hz），极短按键输入仍可能被漏采；系统或游戏主线程卡顿不能靠映射器消除。大于 100ms 的调度中断不会补发大段视角位移。
 - 测试包括 30/60/120Hz 位移一致性、180 秒持续满推、50 万帧随机路径、校准、死区、回中、启动分帧及旧版坐标/极速点按回归。macOS 额外验证旧方案迁移与 JSON 往返；有 iPhone 模拟器时验证 GMMapper 与记录式触摸传输的多点调度。模拟器记录式传输不等于实际私有 UIKit/IOKit 注入验证。
 - 参考：Android [TouchMapper](https://github.com/Shyri/TouchMapper) 的触摸映射思路、[OpenMapper](https://github.com/kinou-p/android-open-mapper) 的双摇杆与滑动模式、[Zploy](https://github.com/king0929zion/Zploy) 的输入/映射/触摸分层、[AntiMicroX](https://github.com/AntiMicroX/antimicrox/wiki/Mouse-Settings) 的响应曲线设计、Apple GameController。实现是独立编写的 iOS 适配，不打包这些 Android/Linux 项目的代码，不移植私有商业软件。
+
+## 1.2: coexist with H5GG touch repair
+- A repaired game UIWindow can also contain H5GG overlay views. Bypass all four current/previous/precise touch coordinate getters whenever the source or requested destination is inside an H5GG overlay. This covers legacy FloatMenu/FloatButton and explicitly tagged H5GG 8.4 button, menu, and modal views. Other game views in the same window still receive the configured repair.
+- Simulator tests exercise mixed view hierarchies, child views, window-relative queries, legacy root classes, and separate windows. Real iOS game behavior still needs device verification.

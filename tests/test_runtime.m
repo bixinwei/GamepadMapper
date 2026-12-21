@@ -61,7 +61,50 @@ static void step(GMMapper *m,GMRecordingEngine *e,GMStickSample ls,GMStickSample
     [m updateSticksLeft:ls right:rs dt:dt now:10+m.inputFrame*dt];
     [e flush];
 }
+// Model legacy H5GG roots without importing its binary or using private events.
+@interface FloatMenu : UIView
+- (void)setAction:(id)name callback:(id)cb;
+- (id)evalJS:(id)code;
+@end
+@implementation FloatMenu
+- (void)setAction:(id)name callback:(id)cb {}
+- (id)evalJS:(id)code { return nil; }
+@end
+@interface FloatButton : UIView
+- (void)setIcon:(id)icon;
+- (void)setAction:(id)action;
+- (BOOL)keepWindow;
+@end
+@implementation FloatButton
+- (void)setIcon:(id)icon {}
+- (void)setAction:(id)action {}
+- (BOOL)keepWindow { return YES; }
+@end
+@interface GMMenuSubclass : FloatMenu @end
+@implementation GMMenuSubclass @end
+static void testOverlayRepair(UIWindow *w) {
+    UIView *game=[UIView new]; [w addSubview:game];
+    UIView *menu=[GMMenuSubclass new]; [w addSubview:menu];
+    UIView *webChild=[UIView new]; [menu addSubview:webChild];
+    UIView *bubble=[FloatButton new]; [w addSubview:bubble];
+    UIView *marked=[UIView new]; marked.accessibilityIdentifier=@"org.h5gg.livecontainer.overlay.modal"; [w addSubview:marked];
+    UIView *textField=[UITextField new]; [marked addSubview:textField];
+    UIWindow *other=[[UIWindow alloc] initWithFrame:w.bounds];
+    UIView *otherChild=[UIView new];[other addSubview:otherChild];
+    GMAssertTest(GMShouldRepairTouchViews(w,w,game,nil),@"game window-space repair disabled");
+    GMAssertTest(GMShouldRepairTouchViews(w,w,game,game),@"game-local repair disabled");
+    GMAssertTest(!GMShouldRepairTouchViews(w,w,webChild,nil),@"legacy H5GG child window-space coordinates flipped");
+    GMAssertTest(!GMShouldRepairTouchViews(w,w,webChild,w),@"legacy H5GG child explicit UIWindow coordinates flipped");
+    GMAssertTest(!GMShouldRepairTouchViews(w,w,game,webChild),@"H5GG destination coordinates flipped");
+    GMAssertTest(!GMShouldRepairTouchViews(w,w,bubble,bubble),@"legacy bubble coordinates flipped");
+    GMAssertTest(!GMShouldRepairTouchViews(w,w,textField,nil),@"marked H5GG modal child flipped");
+    GMAssertTest(!GMShouldRepairTouchViews(w,other,otherChild,nil),@"unrelated window flipped");
+    GMAssertTest(!GMShouldRepairTouchViews(nil,w,game,game),@"disabled repair still active");
+    for(UIView *v in @[game,menu,bubble,marked]) [v removeFromSuperview];
+    NSLog(@"PASS: H5GG touch repair isolation: legacy FloatMenu/FloatButton, tagged modal, nested source and destination, window-space queries, ordinary game and separate windows");
+}
 static NSString *test(UIWindow *w) {
+    testOverlayRepair(w);
     GMMapper *m=[GMMapper new];m.window=w;m.enabled=YES;m.active=YES;m.profile=GMDefaults();
     m.down=[NSMutableDictionary new];m.tapDeadlines=[NSMutableDictionary new];
     m.profile[@"bindings"][@"LS"][@"on"]=@YES;m.profile[@"bindings"][@"RS"][@"on"]=@YES;
@@ -89,7 +132,7 @@ static NSString *test(UIWindow *w) {
     for(int i=0;i<2400;i++)step(m,e,left,right,1./120);
     GMAssertTest(m.rightPacedRollovers>2&&[e has:@"LS"],@"paced continuous camera failed");
     step(m,e,neutral,neutral,1./120);GMAssertTest(!e.activeCount,@"paced release leaked a touch");
-    return @"PASS: iOS simulator GMMapper with recording transport: three simultaneous contacts, delayed start, 60s sustained camera and independent LS/RT, transient LS retry, neutral/cancel, 20s paced rollover ordering";
+    return @"PASS: H5GG overlay isolation; iOS simulator GMMapper with recording transport: three simultaneous contacts, delayed start, 60s sustained camera and independent LS/RT, transient LS retry, neutral/cancel, 20s paced rollover ordering";
 }
 
 @interface GMTestDelegate : UIResponder <UIApplicationDelegate>
