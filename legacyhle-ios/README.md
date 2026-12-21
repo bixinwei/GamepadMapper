@@ -1,4 +1,4 @@
-# LegacyHLE 1.0.8
+# LegacyHLE 1.0.9
 Independent iOS 32-bit high-level emulator using the exact DeadSpaceLegacy-iOS
 tag `0.92.6R8.6-IAP-b114` / commit
 `53ee7655269ae29628beaff779d50a2c75f2a8e6`. The core, graphics, audio and

@@ -129,6 +129,22 @@ bool legacy_kart_submit(char *buffer, size_t size) {
     hud.submitted = nil;
     return true;
 }
+// Invert the same aspect fit and quarter turn used by the displayed GL image.
+// SDL coordinates are normalized to the game window, including the black bars.
+int legacy_surface_touch(float *x, float *y, bool release) {
+    UIImage *image = hud.surface.image;
+    if (!image || image.imageOrientation != UIImageOrientationRightMirrored) return 0;
+    CGSize view = hud.surface.bounds.size;
+    CGFloat w = CGImageGetHeight(image.CGImage), h = CGImageGetWidth(image.CGImage);
+    if (view.width <= 0 || view.height <= 0 || !w || !h) return 0;
+    CGFloat scale = MIN(view.width / w, view.height / h);
+    CGFloat u = (*x - 0.5) * view.width / (w * scale) + 0.5;
+    CGFloat v = (*y - 0.5) * view.height / (h * scale) + 0.5;
+    if (!release && (u < 0 || u > 1 || v < 0 || v > 1)) return -1;
+    *x = 1 - MIN(1, MAX(0, v));
+    *y = MIN(1, MAX(0, u));
+    return 1;
+}
 void legacy_surface(const unsigned char *pixels, unsigned w, unsigned h) {
     if (!hud || !pixels || !w || !h) return;
     @autoreleasepool {

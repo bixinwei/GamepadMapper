@@ -33,6 +33,7 @@ jobs:
           rustup toolchain install 1.99.0 --profile minimal
           rustup default 1.99.0
           rustup target add aarch64-apple-ios
+          cargo tree --manifest-path upstream/Cargo.toml --depth 0
       - name: Test universal IPA catalog
         run: |
           mkdir -p catalog-test/src

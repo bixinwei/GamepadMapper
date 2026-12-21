@@ -92,7 +92,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.8'").replace("BUILD='114'","BUILD='9'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.9'").replace("BUILD='114'","BUILD='10'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -108,7 +108,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.8','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.9','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 
@@ -429,6 +429,17 @@ edit(url_connection, '    notify_delegate_failure(env, this, delegate);', '''   
         env.objc.borrow_mut::<NSURLConnectionHostObject>(this).local_delivered=true;
         let path:id=msg![env; url path];
         let data:id=msg_class![env; NSData dataWithContentsOfFile:path];
+        let mut data=data;
+        if data!=nil && env.bundle.bundle_identifier()=="com.nexon.kartriderrush.iphone"
+            && std::env::var_os("LEGACYHLE_SURFACE").is_some() {
+            if let Some(raw)=legacy_unity_raw(super::ns_data::to_rust_slice(env,data)) {
+                let size=raw.len() as u32;
+                let bytes=env.mem.alloc(size);
+                let dst:MutPtr<u8>=bytes.cast();
+                env.mem.bytes_at_mut(dst,size).copy_from_slice(&raw);
+                data=msg_class![env; NSData dataWithBytesNoCopy:bytes length:size];
+            }
+        }
         if data!=nil {
             let length:u32=msg![env; data length];
             let response:id=msg_class![env; NSURLResponse alloc];
@@ -475,3 +486,48 @@ edit('src/gles/gles2_native.rs',
 edit('src/gles/gles2_native.rs',
      'if !self.pvrtc_native && !data.is_null() && image_size > 0 {',
      'if (!self.pvrtc_native || std::env::var_os("LEGACYHLE_SURFACE").is_some()) && !data.is_null() && image_size > 0 {')
+
+finger = '                    let map_finger = |window: &Self, x: f32, y: f32, release: bool| {'
+edit('src/window.rs', finger, finger + '''
+                        #[cfg(target_os = "ios")]
+                        {
+                            extern "C" { fn legacy_surface_touch(x: *mut f32, y: *mut f32, release: bool) -> i32; }
+                            let (mut u, mut v) = (x, y);
+                            match unsafe { legacy_surface_touch(&mut u, &mut v, release) } {
+                                -1 => return None,
+                                1 => {
+                                    let (w, h) = window.size_unrotated_unscaled();
+                                    return Some((u * w as f32, v * h as f32));
+                                }
+                                _ => {}
+                            }
+                        }''')
+
+# Decode single-block Unity 3 bundles on the host. Only the in-memory
+# NSURLConnection response changes. Keep the source IPA and saves untouched.
+manifest=root/'Cargo.toml'
+source=manifest.read_text()
+assert '[dependencies]' in source
+manifest.write_text(source.replace('[dependencies]', '[dependencies]\nlzma-rs = "=0.3.0"', 1))
+with (root/url_connection).open('a') as f:
+    f.write(r'''
+fn legacy_unity_raw(b: &[u8]) -> Option<Vec<u8>> {
+    if b.len()<73 || !b.starts_with(b"UnityWeb\0\0\0\0\x033.x.x\x003.5.6f4\0")
+        || b[60..65]!=[0x5d,0,0,0x80,0] { return None; }
+    let field=|i:usize| u32::from_be_bytes(b[i..i+4].try_into().unwrap()) as usize;
+    let size=field(47);
+    if field(31)!=60 || field(35)!=1 || field(39)!=1 || field(43)!=b.len()-60
+        || field(51)!=b.len() || size==0 || size>8*1024*1024
+        || b[65..73]!=(size as u64).to_le_bytes() { return None; }
+    let mut raw=vec![0u8;60+size];
+    let mut output=&mut raw[60..];
+    lzma_rs::lzma_decompress(&mut &b[60..], &mut output).ok()?;
+    if !output.is_empty() { return None; }
+    raw[..60].copy_from_slice(&b[..60]);
+    raw[..8].copy_from_slice(b"UnityRaw");
+    for (offset,n) in [(27,60+size),(43,size),(51,60+size)] {
+        raw[offset..offset+4].copy_from_slice(&(n as u32).to_be_bytes());
+    }
+    Some(raw)
+}
+''')
