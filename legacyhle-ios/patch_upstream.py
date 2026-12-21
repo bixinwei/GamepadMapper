@@ -445,3 +445,13 @@ edit(url_connection, '    release(env, delegate);\n    env.objc.dealloc_object',
     release(env,local_url);
     release(env, delegate);
     env.objc.dealloc_object''')
+
+# On the native ES1 backend, clearing a client pointer with no VBO
+# disables its array for safety. Restore position input on a valid rebind.
+edit('src/gles/gles1_native.rs',
+     '        gles11::VertexPointer(size, type_, stride, pointer)\n',
+     '''        gles11::VertexPointer(size, type_, stride, pointer);
+        if std::env::var_os("LEGACYHLE_SURFACE").is_some() && !pointer.is_null() {
+            gles11::EnableClientState(gles11::VERTEX_ARRAY);
+        }
+''')
