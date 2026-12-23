@@ -28,8 +28,15 @@ jobs:
           if-no-files-found: error
   simulator-mapping-runtime:
     runs-on: macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Objective-C mapping integration with recording transport
         run: bash tests/test_runtime.sh
+      - name: Upload native editor screenshots and test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: GamepadMapper-ui-validation
+          path: dist-ui/
+          if-no-files-found: warn

@@ -57,6 +57,11 @@ xcrun simctl launch "$UDID" org.gamepadmapper.runtime-test
 for i in {1..60}; do
     if [[ -s "$CONTAINER/Documents/gm-result.txt" ]]; then
         cat "$CONTAINER/Documents/gm-result.txt"; echo
+        mkdir -p dist-ui
+        cp "$CONTAINER/Documents/gm-result.txt" dist-ui/
+        if [[ -d "$CONTAINER/Documents/gm-screenshots" ]]; then
+            cp "$CONTAINER/Documents/gm-screenshots/"*.png dist-ui/
+        fi
         grep -q '^PASS:' "$CONTAINER/Documents/gm-result.txt"; exit
     fi
     sleep 1

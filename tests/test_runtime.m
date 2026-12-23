@@ -103,8 +103,124 @@ static void testOverlayRepair(UIWindow *w) {
     for(UIView *v in @[game,menu,bubble,marked]) [v removeFromSuperview];
     NSLog(@"PASS: H5GG touch repair isolation: legacy FloatMenu/FloatButton, tagged modal, nested source and destination, window-space queries, ordinary game and separate windows");
 }
+// Exercise the production editor views and controls. Each screenshot renders
+// the native UIKit hierarchy on a neutral test canvas (not a commercial game).
+@interface GMLayoutFixture : GMOverlay
+@property(nonatomic) UIEdgeInsets fixtureInsets;
+@end
+@implementation GMLayoutFixture
+- (UIEdgeInsets)safeAreaInsets { return self.fixtureInsets; }
+@end
+static void captureEditor(UIView *canvas, NSString *name) {
+    NSString *doc=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    NSString *dir=[doc stringByAppendingPathComponent:@"gm-screenshots"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    [canvas layoutIfNeeded];
+    UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat]; format.scale=1; format.opaque=YES;
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:canvas.bounds.size format:format];
+    UIImage *screen=[renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [canvas.layer renderInContext:context.CGContext];
+    }];
+    NSData *png=UIImagePNGRepresentation(screen);
+    GMAssertTest(png.length>2000&&[png writeToFile:[dir stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"png"]] atomically:YES],@"native editor capture failed");
+}
+static void testEditorSize(CGSize size, UIEdgeInsets insets, NSString *name) {
+    CGRect bounds=(CGRect){CGPointZero,size};
+    UIWindow *game=[[UIWindow alloc] initWithFrame:bounds]; game.bounds=bounds;
+    UIView *canvas=[[UIView alloc] initWithFrame:bounds]; canvas.backgroundColor=[UIColor colorWithRed:.21 green:.28 blue:.31 alpha:1];
+    // Neutral game-like controls for a visual test; no external game assets.
+    for(NSArray *spot in @[@[@.21,@.75,@"移动"],@[@.82,@.68,@"攻击"],@[@.73,@.45,@"视角"],@[@.91,@.79,@"跳跃"]]) {
+        UILabel *label=GMLabel(13); label.text=spot[2]; label.textAlignment=NSTextAlignmentCenter;
+        label.frame=CGRectMake(size.width*[spot[0] doubleValue]-30,size.height*[spot[1] doubleValue]-30,60,60);
+        label.layer.cornerRadius=30; label.layer.borderWidth=1; label.layer.borderColor=[UIColor colorWithWhite:1 alpha:.35].CGColor; label.clipsToBounds=YES;
+        label.backgroundColor=[UIColor colorWithWhite:1 alpha:.08]; [canvas addSubview:label];
+    }
+    GMMapper *m=[GMMapper new]; m.window=game; m.profile=GMDefaults(); m.orientation=GMOrientation(game);
+    m.profile[@"rightPower"]=@2.2; m.touch=[GMRecordingEngine new]; m.down=[NSMutableDictionary new]; m.tapDeadlines=[NSMutableDictionary new];
+    GMLayoutFixture *editor=[[GMLayoutFixture alloc] initWithFrame:bounds]; editor.fixtureInsets=insets; editor.mapper=m; m.overlay=editor;
+    [canvas addSubview:editor]; editor.editing=YES; m.note=@"添加按键后拖动定位";
+    [editor refresh]; [editor layoutIfNeeded];
+    GMAssertTest(editor.markers[@"B"].hidden&&!editor.markers[@"A"].hidden,@"unmapped points crowd edit canvas");
+    GMAssertTest(editor.palette.hidden&&editor.inspector.hidden&&editor.morePanel.hidden,@"extra settings visible on main canvas");
+    GMAssertTest(CGRectContainsRect(UIEdgeInsetsInsetRect(bounds,insets),editor.panel.frame),@"toolbar outside safe area");
+    [editor.addButton sendActionsForControlEvents:UIControlEventTouchUpInside]; [editor layoutIfNeeded];
+    GMAssertTest(!editor.palette.hidden&&CGRectContainsRect(UIEdgeInsetsInsetRect(bounds,insets),editor.palette.frame),@"key picker outside safe area");
+    captureEditor(canvas,[name stringByAppendingString:@"-add"]);
+    [editor.paletteKeys[[GMKeys() indexOfObject:@"B"]] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    GMAssertTest([m bindingOn:@"B"]&&[m.selectedKey isEqual:@"B"]&&editor.palette.hidden,@"adding B from key picker failed");
+    [editor onPalette]; [editor.paletteKeys[[GMKeys() indexOfObject:@"A"]] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    GMAssertTest([m bindingOn:@"A2"]&&[m.selectedKey isEqual:@"A2"],@"ABXY duplicate mapping failed");
+    [m selectMarker:@"B"]; editor.inspectorOpen=YES; [editor refresh]; [editor layoutIfNeeded];
+    [editor.modeButtons[1] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    GMAssertTest([m.profile[@"bindings"][@"B"][@"mode"] isEqual:@"hold"],@"direct long-press mode failed");
+    [editor.modeButtons[2] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    GMAssertTest([m.profile[@"bindings"][@"B"][@"mode"] isEqual:@"fast"],@"direct fast mode failed");
+    GMAssertTest(!editor.inspector.hidden&&CGRectContainsRect(UIEdgeInsetsInsetRect(bounds,insets),editor.inspector.frame),@"button inspector outside safe area");
+    captureEditor(canvas,[name stringByAppendingString:@"-button"]);
+    [editor.selectedDelete sendActionsForControlEvents:UIControlEventTouchUpInside];
+    GMAssertTest(![m bindingOn:@"B"]&&editor.markers[@"B"].hidden&&editor.inspector.hidden,@"delete primary mapping failed");
+    [m selectMarker:@"A2"]; [m deleteSelected]; GMAssertTest(m.profile[@"bindings"][@"A2"]==nil,@"delete duplicate failed");
+    [m addMapping:@"LS"]; [m addMapping:@"RS"]; editor.inspectorOpen=YES; [editor refresh]; [editor layoutIfNeeded];
+    GMAssertTest(!editor.inspector.hidden&&CGRectContainsRect(UIEdgeInsetsInsetRect(bounds,insets),editor.inspector.frame),@"right stick inspector outside safe area");
+    [editor.rightModeButtons[0] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    GMAssertTest(![m.profile[@"swipeRight"] boolValue],@"explicit right stick mode failed");
+    [editor.rightModeButtons[1] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    GMAssertTest([m.profile[@"swipeRight"] boolValue],@"explicit swipe mode failed");
+    editor.advancedSliders[@"rightSensitivity"].value=1.4;
+    [editor.advancedSliders[@"rightSensitivity"] sendActionsForControlEvents:UIControlEventValueChanged];
+    GMAssertTest(fabs([m.profile[@"rightSensitivity"] doubleValue]-1.4)<.01,@"adjusting contextual sensitivity failed");
+    GMAssertTest(fabs([m.profile[@"rightPower"] doubleValue]-2.2)<.01,@"hidden tuning values were altered");
+    captureEditor(canvas,[name stringByAppendingString:@"-stick"]);
+    [editor.dismissInspector sendActionsForControlEvents:UIControlEventTouchUpInside]; [editor layoutIfNeeded];
+    captureEditor(canvas,[name stringByAppendingString:@"-canvas"]);
+    [editor.moreButton sendActionsForControlEvents:UIControlEventTouchUpInside]; [editor layoutIfNeeded];
+    GMAssertTest(!editor.morePanel.hidden&&editor.inspector.hidden&&editor.palette.hidden,@"more sheet failed to isolate settings");
+    [editor.resetButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    GMAssertTest(editor.resetArmed&&[m bindingOn:@"RS"],@"reset must require confirmation");
+    [editor.moreButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    GMAssertTest(!editor.resetArmed,@"reset confirmation did not clear");
+    [editor.enableButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [editor.saveButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+    GMAssertTest(m.enabled&&!editor.editing&&editor.panel.hidden&&!editor.bubble.hidden,@"save and apply flow failed");
+    NSLog(@"PASS: %@ %@ native editor controls, safe-area layout, UI captures",name,NSStringFromCGSize(size));
+}
+@interface GMTestPan : UIPanGestureRecognizer
+@property(nonatomic) UIGestureRecognizerState fixtureState;
+@property(nonatomic,strong) UIView *fixtureView;
+@property(nonatomic) CGPoint fixturePoint;
+@end
+@implementation GMTestPan
+- (UIGestureRecognizerState)state { return self.fixtureState; }
+- (UIView *)view { return self.fixtureView; }
+- (CGPoint)locationInView:(UIView *)view { return self.fixturePoint; }
+@end
+static void testEditorDrag(void) {
+    CGRect rect=CGRectMake(0,0,844,390);
+    GMOverlayWindow *window=[[GMOverlayWindow alloc] initWithFrame:rect]; window.bounds=rect;
+    GMMapper *m=[GMMapper new]; m.window=window; m.overlayWindow=window; m.profile=GMDefaults(); m.touch=[GMRecordingEngine new];
+    GMLayoutFixture *editor=[[GMLayoutFixture alloc] initWithFrame:rect]; m.overlay=editor; editor.mapper=m; window.mapperView=editor;
+    [window addSubview:editor]; editor.editing=YES; [editor refresh]; [editor layoutIfNeeded];
+    [m addMapping:@"B"]; [editor layoutIfNeeded];
+    GMTestPan *pan=[GMTestPan new]; pan.fixtureView=editor.markers[@"B"];
+    pan.fixtureState=UIGestureRecognizerStateBegan; pan.fixturePoint=CGPointMake(520,220); [editor onPan:pan];
+    pan.fixtureState=UIGestureRecognizerStateChanged; pan.fixturePoint=CGPointMake(610,255); [editor onPan:pan];
+    pan.fixtureState=UIGestureRecognizerStateEnded; [editor onPan:pan];
+    NSDictionary *b=m.profile[@"bindings"][@"B"];
+    GMAssertTest(fabs([b[@"x"] doubleValue]-610.0/844.0)<.02&&fabs([b[@"y"] doubleValue]-255.0/390.0)<.02,@"drag failed to normalize game coordinates");
+    pan.fixtureState=UIGestureRecognizerStateBegan; [editor onPan:pan]; [editor layoutIfNeeded];
+    CGRect trash=[editor.trashTarget convertRect:editor.trashTarget.bounds toView:editor];
+    pan.fixtureState=UIGestureRecognizerStateEnded; pan.fixturePoint=CGPointMake(CGRectGetMidX(trash),CGRectGetMidY(trash)); [editor onPan:pan];
+    GMAssertTest(![m bindingOn:@"B"]&&editor.markers[@"B"].hidden&&!editor.dragging,@"drag-to-delete failed");
+}
+static void testEditorScreens(void) {
+    testEditorDrag();
+    testEditorSize(CGSizeMake(320,568),UIEdgeInsetsMake(20,0,0,0),@"iphone-portrait");
+    testEditorSize(CGSizeMake(844,390),UIEdgeInsetsMake(0,47,21,47),@"iphone-landscape");
+    testEditorSize(CGSizeMake(1024,768),UIEdgeInsetsMake(24,0,20,0),@"ipad-landscape");
+}
 static NSString *test(UIWindow *w) {
     testOverlayRepair(w);
+    testEditorScreens();
     GMMapper *m=[GMMapper new];m.window=w;m.enabled=YES;m.active=YES;m.profile=GMDefaults();
     m.down=[NSMutableDictionary new];m.tapDeadlines=[NSMutableDictionary new];
     m.profile[@"bindings"][@"LS"][@"on"]=@YES;m.profile[@"bindings"][@"RS"][@"on"]=@YES;
@@ -132,7 +248,7 @@ static NSString *test(UIWindow *w) {
     for(int i=0;i<2400;i++)step(m,e,left,right,1./120);
     GMAssertTest(m.rightPacedRollovers>2&&[e has:@"LS"],@"paced continuous camera failed");
     step(m,e,neutral,neutral,1./120);GMAssertTest(!e.activeCount,@"paced release leaked a touch");
-    return @"PASS: H5GG overlay isolation; iOS simulator GMMapper with recording transport: three simultaneous contacts, delayed start, 60s sustained camera and independent LS/RT, transient LS retry, neutral/cancel, 20s paced rollover ordering";
+    return @"PASS: native editor layout and control interactions, 12 UIKit screenshots (test canvas); H5GG overlay isolation; iOS simulator GMMapper with recording transport: three simultaneous contacts, delayed start, 60s sustained camera and independent LS/RT, transient LS retry, neutral/cancel, 20s paced rollover ordering";
 }
 
 @interface GMTestDelegate : UIResponder <UIApplicationDelegate>

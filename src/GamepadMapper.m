@@ -94,21 +94,32 @@ static NSString *GMProfilePath(NSString *identifier) {
 @property(nonatomic,strong) UIView *panel;
 @property(nonatomic,strong) UILabel *status;
 @property(nonatomic,strong) UIButton *enableButton;
-@property(nonatomic,strong) UIButton *testButton;
-@property(nonatomic,strong) UIButton *rightModeButton;
+@property(nonatomic,strong) UIButton *addButton;
+@property(nonatomic,strong) UIButton *moreButton;
+@property(nonatomic,strong) UIButton *saveButton;
+@property(nonatomic,strong) UIButton *collapseButton;
+@property(nonatomic,strong) UIView *palette;
+@property(nonatomic,strong) UIView *morePanel;
+@property(nonatomic,strong) UIView *inspector;
+@property(nonatomic,strong) UILabel *paletteLabel;
+@property(nonatomic,strong) NSArray<UIButton *> *paletteKeys;
+@property(nonatomic,strong) NSArray<UIButton *> *moreActions;
 @property(nonatomic,strong) UIButton *touchRepairButton;
+@property(nonatomic,strong) UIButton *resetButton;
 @property(nonatomic,strong) UILabel *selectionLabel;
-@property(nonatomic,strong) UIButton *selectedEnable;
-@property(nonatomic,strong) UIButton *selectedMode;
 @property(nonatomic,strong) UIButton *selectedDelete;
-@property(nonatomic,strong) UIButton *pageButton;
-@property(nonatomic,strong) NSArray<UIButton *> *stickButtons;
-@property(nonatomic,strong) UILabel *stickLive;
-@property(nonatomic,strong) UILabel *stickHelp;
+@property(nonatomic,strong) UIButton *dismissInspector;
+@property(nonatomic,strong) NSArray<UIButton *> *modeButtons;
+@property(nonatomic,strong) NSArray<UIButton *> *rightModeButtons;
+@property(nonatomic,strong) UIButton *trashTarget;
 @property(nonatomic,strong) UIView *rangePreview;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,UISlider *> *advancedSliders;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,UILabel *> *advancedLabels;
-@property(nonatomic) NSUInteger settingsPage;
+@property(nonatomic) BOOL paletteOpen;
+@property(nonatomic) BOOL moreOpen;
+@property(nonatomic) BOOL inspectorOpen;
+@property(nonatomic) BOOL dragging;
+@property(nonatomic) BOOL resetArmed;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,GMMarker *> *markers;
 @property(nonatomic,strong) UIButton *testTarget;
 @property(nonatomic,strong) GMProbeView *testLS;
@@ -120,6 +131,7 @@ static NSString *GMProfilePath(NSString *identifier) {
 @property(nonatomic) BOOL panelCollapsed;
 - (void)refresh;
 - (void)syncMarkers;
+- (void)closeSubpanels;
 @end
 
 // Separate app-local overlay window. Transparent regions must not steal game touches.
@@ -236,6 +248,8 @@ static NSString *GMProfilePath(NSString *identifier) {
 - (void)toggleBinding:(NSString *)key;
 - (void)selectMarker:(NSString *)key;
 - (void)addFacePoint:(NSString *)face;
+- (void)addMapping:(NSString *)key;
+- (void)setSelectedMode:(NSString *)mode;
 - (void)deleteSelected;
 - (void)toggleSelectedMode;
 - (void)toggleSelectedEnabled;
@@ -250,15 +264,14 @@ static NSString *GMProfilePath(NSString *identifier) {
 - (void)saveSoon;
 - (void)clearInputs;
 - (BOOL)bindingOn:(NSString *)key;
-- (void)refreshLive;
 - (NSString *)statusText;
 @end
 
 static UIButton *GMButton(NSString *title,id target,SEL action) {
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem]; [b setTitle:title forState:UIControlStateNormal];
     b.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]; b.titleLabel.adjustsFontSizeToFitWidth=YES; b.titleLabel.minimumScaleFactor=.7;
-    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; b.backgroundColor=[UIColor colorWithWhite:.25 alpha:.95];
-    b.layer.cornerRadius=9; [b addTarget:target action:action forControlEvents:UIControlEventTouchUpInside]; return b;
+    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; b.backgroundColor=[UIColor colorWithRed:.17 green:.22 blue:.29 alpha:1];
+    b.layer.cornerRadius=9; if(action) [b addTarget:target action:action forControlEvents:UIControlEventTouchUpInside]; return b;
 }
 static NSArray<NSString *> *GMLeftOptions(void) { return @[@"deadzone",@"sensitivity",@"radius",@"leftPower",@"leftMin",@"outer",@"smoothing"]; }
 static NSArray<NSString *> *GMRightOptions(void) { return @[@"rightDeadzone",@"rightSensitivity",@"rightRadius",@"rightPower",@"rightVertical",@"rightOuter",@"rightSmoothing",@"cameraRange"]; }
@@ -288,50 +301,88 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { if(self.mapper.inTestDispatch) { self.cancels+=touches.count; self.dot.hidden=YES; [self updateLabel]; } }
 @end
 
+static UIView *GMEditorCard(void) {
+    UIView *v=[UIView new]; v.backgroundColor=[UIColor colorWithRed:.08 green:.12 blue:.18 alpha:.97];
+    v.layer.cornerRadius=12; v.layer.borderWidth=1; v.layer.borderColor=[UIColor colorWithWhite:1 alpha:.12].CGColor;
+    v.hidden=YES; return v;
+}
+static void GMButtonHighlight(UIButton *b, BOOL selected) {
+    b.backgroundColor=selected?[UIColor colorWithRed:.08 green:.40 blue:.36 alpha:1]:[UIColor colorWithRed:.17 green:.22 blue:.29 alpha:1];
+    [b setTitleColor:selected?[UIColor colorWithRed:.66 green:1 blue:.90 alpha:1]:UIColor.whiteColor forState:UIControlStateNormal];
+}
+static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger columns, CGFloat spacing) {
+    if (!columns) return;
+    NSUInteger rows=(buttons.count+columns-1)/columns;
+    CGFloat bw=(rect.size.width-spacing*(columns-1))/columns,bh=(rect.size.height-spacing*(rows-1))/MAX(rows,1);
+    for(NSUInteger i=0;i<buttons.count;i++) buttons[i].frame=CGRectMake(rect.origin.x+(i%columns)*(bw+spacing),rect.origin.y+(i/columns)*(bh+spacing),bw,bh);
+}
 @implementation GMOverlay
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self=[super initWithFrame:frame])) return nil;
     self.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     self.backgroundColor=UIColor.clearColor; self.multipleTouchEnabled=YES;
     _markers=[NSMutableDictionary new];
-    _bubble=GMButton(@"GM",self,@selector(onBubble)); _bubble.backgroundColor=[UIColor colorWithRed:.10 green:.16 blue:.21 alpha:.82]; _bubble.layer.borderWidth=1.0; _bubble.layer.borderColor=GMAccent().CGColor;
-    [self addSubview:_bubble];
+    _bubble=GMButton(@"GM",self,@selector(onBubble)); _bubble.backgroundColor=[UIColor colorWithRed:.10 green:.16 blue:.21 alpha:.82];
+    _bubble.layer.borderWidth=1; _bubble.layer.borderColor=GMAccent().CGColor; [self addSubview:_bubble];
     UIPanGestureRecognizer *bubblePan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onBubblePan:)];
     bubblePan.cancelsTouchesInView=YES; [_bubble addGestureRecognizer:bubblePan];
-    _panel=[UIView new]; _panel.backgroundColor=[UIColor colorWithRed:.07 green:.11 blue:.15 alpha:.94]; _panel.layer.cornerRadius=14; _panel.hidden=YES; [self addSubview:_panel];
-    _status=GMLabel(11); _status.numberOfLines=2; [_panel addSubview:_status];
-    _enableButton=GMButton(@"启用",self,@selector(onEnable)); [_panel addSubview:_enableButton];
-    _testButton=GMButton(@"多点自检",self,@selector(onTest)); [_panel addSubview:_testButton];
-    _rightModeButton=GMButton(@"右摇杆",self,@selector(onRight)); [_panel addSubview:_rightModeButton];
-    _touchRepairButton=GMButton(@"触摸修复",self,@selector(onTouchRepair)); _touchRepairButton.titleLabel.minimumScaleFactor=.60; [_panel addSubview:_touchRepairButton];
-    UIButton *reset=GMButton(@"重置",self,@selector(onReset)); reset.tag=101; [_panel addSubview:reset];
-    UIButton *close=GMButton(@"保存关闭",self,@selector(onClose)); close.tag=102; [_panel addSubview:close];
-    UIButton *collapse=GMButton(@"收起",self,@selector(onCollapse)); collapse.tag=103; [_panel addSubview:collapse];
-    _pageButton=GMButton(@"左摇杆",self,@selector(onSettingsPage)); [_panel addSubview:_pageButton];
+
+    _panel=GMEditorCard(); _panel.accessibilityIdentifier=@"gm.editor.toolbar"; [self addSubview:_panel];
+    _status=GMLabel(11); _status.adjustsFontSizeToFitWidth=YES; _status.minimumScaleFactor=.75; [_panel addSubview:_status];
+    _enableButton=GMButton(@"映射关闭",self,@selector(onEnable)); [_panel addSubview:_enableButton];
+    _addButton=GMButton(@"+ 按键",self,@selector(onPalette)); [_panel addSubview:_addButton];
+    _moreButton=GMButton(@"更多",self,@selector(onMore)); [_panel addSubview:_moreButton];
+    _collapseButton=GMButton(@"收起",self,@selector(onCollapse)); [_panel addSubview:_collapseButton];
+    _saveButton=GMButton(@"保存",self,@selector(onClose)); [_panel addSubview:_saveButton];
+    _trashTarget=GMButton(@"拖到此处删除",self,NULL); _trashTarget.backgroundColor=[UIColor colorWithRed:.55 green:.16 blue:.19 alpha:1];
+    _trashTarget.userInteractionEnabled=NO; _trashTarget.hidden=YES; [_panel addSubview:_trashTarget];
+
+    _palette=GMEditorCard(); _palette.accessibilityIdentifier=@"gm.editor.keys"; [self addSubview:_palette];
+    _paletteLabel=GMLabel(11); _paletteLabel.text=@"选择手柄按键 · ABXY 可添加多个点"; [_palette addSubview:_paletteLabel];
+    NSMutableArray *keyButtons=[NSMutableArray new];
+    for(NSString *key in GMKeys()) {
+        UIButton *button=GMButton(key,self,@selector(onAddKey:)); button.accessibilityIdentifier=[@"gm.add." stringByAppendingString:key];
+        [_palette addSubview:button]; [keyButtons addObject:button];
+    }
+    _paletteKeys=keyButtons;
+
+    _morePanel=GMEditorCard(); _morePanel.accessibilityIdentifier=@"gm.editor.more"; [self addSubview:_morePanel];
+    UIButton *import=GMButton(@"导入方案",self,@selector(onImport)), *export=GMButton(@"导出方案",self,@selector(onExport));
+    UIButton *paste=GMButton(@"粘贴导入",self,@selector(onPaste));
+    _touchRepairButton=GMButton(@"触摸修复",self,@selector(onTouchRepair));
+    UIButton *test=GMButton(@"多点自检",self,@selector(onTest)), *calibrate=GMButton(@"摇杆归中",self,@selector(onCalibrate));
+    _resetButton=GMButton(@"重置方案",self,@selector(onReset));
+    _moreActions=@[import,export,paste,_touchRepairButton,test,calibrate,_resetButton];
+    for(UIButton *button in _moreActions) [_morePanel addSubview:button];
+
+    _inspector=GMEditorCard(); _inspector.accessibilityIdentifier=@"gm.editor.properties"; [self addSubview:_inspector];
+    _selectionLabel=GMLabel(14); [_inspector addSubview:_selectionLabel];
+    _selectedDelete=GMButton(@"删除",self,@selector(onSelectedDelete)); [_inspector addSubview:_selectedDelete];
+    _dismissInspector=GMButton(@"完成",self,@selector(onDismissInspector)); [_inspector addSubview:_dismissInspector];
+    NSMutableArray *modes=[NSMutableArray new];
+    for(NSString *title in @[@"点按",@"长按",@"极速点按"]) {
+        UIButton *button=GMButton(title,self,@selector(onMode:)); button.tag=401+modes.count;
+        [_inspector addSubview:button]; [modes addObject:button];
+    }
+    _modeButtons=modes;
+    NSMutableArray *rightModes=[NSMutableArray new];
+    for(NSString *title in @[@"虚拟摇杆",@"滑屏视角"]) {
+        UIButton *button=GMButton(title,self,@selector(onRightMode:)); button.tag=411+rightModes.count;
+        [_inspector addSubview:button]; [rightModes addObject:button];
+    }
+    _rightModeButtons=rightModes;
     _advancedSliders=[NSMutableDictionary new]; _advancedLabels=[NSMutableDictionary new];
     NSDictionary *ranges=GMOptionRanges();
-    for (NSString *key in ranges) {
-        UILabel *label=GMLabel(10); label.adjustsFontSizeToFitWidth=YES; label.minimumScaleFactor=.72; [_panel addSubview:label]; _advancedLabels[key]=label;
+    for(NSString *key in @[@"radius",@"sensitivity",@"rightRadius",@"rightSensitivity"]) {
+        UILabel *label=GMLabel(11); [_inspector addSubview:label]; _advancedLabels[key]=label;
         UISlider *slider=[UISlider new]; slider.minimumValue=[ranges[key][0] floatValue]; slider.maximumValue=[ranges[key][1] floatValue];
-        slider.minimumTrackTintColor=GMAccent(); [slider addTarget:self action:@selector(onAdvancedSlider:) forControlEvents:UIControlEventValueChanged];
-        [_panel addSubview:slider]; _advancedSliders[key]=slider;
+        slider.minimumTrackTintColor=GMAccent(); slider.accessibilityIdentifier=[@"gm.adjust." stringByAppendingString:key];
+        [slider addTarget:self action:@selector(onAdvancedSlider:) forControlEvents:UIControlEventValueChanged];
+        [_inspector addSubview:slider]; _advancedSliders[key]=slider;
     }
-    NSMutableArray *actions=[NSMutableArray new];
-    for (NSUInteger i=0;i<8;i++) { UIButton *b=GMButton(@"",self,@selector(onStickAction:)); b.tag=301+i; [_panel addSubview:b]; [actions addObject:b]; }
-    _stickButtons=actions; _stickLive=GMLabel(10); _stickLive.adjustsFontSizeToFitWidth=YES; _stickLive.minimumScaleFactor=.7; [_panel addSubview:_stickLive];
-    _stickHelp=GMLabel(10); _stickHelp.adjustsFontSizeToFitWidth=YES; _stickHelp.minimumScaleFactor=.7; [_panel addSubview:_stickHelp];
-    _rangePreview=[UIView new]; _rangePreview.userInteractionEnabled=NO; _rangePreview.layer.borderWidth=1.5; _rangePreview.layer.borderColor=GMAccent().CGColor;
-    _rangePreview.backgroundColor=[GMAccent() colorWithAlphaComponent:.05]; _rangePreview.hidden=YES; [self insertSubview:_rangePreview belowSubview:_panel];
-    for (NSUInteger i=0;i<GMFaceKeys().count;i++) {
-        UIButton *button=GMButton([@"+" stringByAppendingString:GMFaceKeys()[i]],self,@selector(onAddFace:)); button.tag=(NSInteger)(201+i); [_panel addSubview:button];
-    }
-    _selectionLabel=GMLabel(11); [_panel addSubview:_selectionLabel];
-    _selectedEnable=GMButton(@"启/禁",self,@selector(onSelectedEnable)); [_panel addSubview:_selectedEnable];
-    _selectedMode=GMButton(@"点按",self,@selector(onSelectedMode)); _selectedMode.titleLabel.minimumScaleFactor=.5; [_panel addSubview:_selectedMode];
-    _selectedDelete=GMButton(@"删除",self,@selector(onSelectedDelete)); [_panel addSubview:_selectedDelete];
-    UIButton *export=GMButton(@"导出方案",self,@selector(onExport)); export.tag=211; [_panel addSubview:export];
-    UIButton *import=GMButton(@"文件导入",self,@selector(onImport)); import.tag=212; [_panel addSubview:import];
-    UIButton *paste=GMButton(@"粘贴导入",self,@selector(onPaste)); paste.tag=213; [_panel addSubview:paste];
+    _rangePreview=[UIView new]; _rangePreview.userInteractionEnabled=NO; _rangePreview.layer.borderWidth=1.5;
+    _rangePreview.layer.borderColor=GMAccent().CGColor; _rangePreview.backgroundColor=[GMAccent() colorWithAlphaComponent:.05];
+    _rangePreview.hidden=YES; [self insertSubview:_rangePreview belowSubview:_panel];
     _testLS=[GMProbeView new]; _testLS.name=@"LS"; _testLS.hidden=YES; [self addSubview:_testLS];
     _testRS=[GMProbeView new]; _testRS.name=@"RS"; _testRS.hidden=YES; [self addSubview:_testRS];
     _testTarget=GMButton(@"按手柄 A 点击这里",self,@selector(onHit)); _testTarget.hidden=YES; _testTarget.backgroundColor=[UIColor colorWithRed:.04 green:.42 blue:.32 alpha:1]; [self addSubview:_testTarget];
@@ -355,78 +406,123 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
         [self.mapper moveBubble:[pan locationInView:self] save:pan.state==UIGestureRecognizerStateEnded];
     }
 }
-- (void)onAddFace:(UIButton *)sender { NSInteger i=sender.tag-201; if (i>=0 && i<(NSInteger)GMFaceKeys().count) [self.mapper addFacePoint:GMFaceKeys()[(NSUInteger)i]]; }
-- (void)onSelectedEnable { [self.mapper toggleSelectedEnabled]; }
-- (void)onSelectedMode { [self.mapper toggleSelectedMode]; }
-- (void)onSelectedDelete { [self.mapper deleteSelected]; }
+- (void)closeSubpanels {
+    self.paletteOpen=NO; self.moreOpen=NO; self.inspectorOpen=NO; self.resetArmed=NO;
+}
+- (void)onPalette { BOOL next=!self.paletteOpen; [self closeSubpanels]; self.paletteOpen=next; [self refresh]; }
+- (void)onMore { BOOL next=!self.moreOpen; [self closeSubpanels]; self.moreOpen=next; [self refresh]; }
+- (void)onAddKey:(UIButton *)sender {
+    NSUInteger i=[self.paletteKeys indexOfObject:sender]; if(i>=GMKeys().count) return;
+    [self closeSubpanels]; [self.mapper addMapping:GMKeys()[i]]; [self refresh];
+}
+- (void)onSelectedDelete { [self closeSubpanels]; [self.mapper deleteSelected]; }
+- (void)onDismissInspector { self.inspectorOpen=NO; [self refresh]; }
+- (void)onMode:(UIButton *)sender {
+    NSInteger i=sender.tag-401; if(i>=0 && i<3) [self.mapper setSelectedMode:@[@"tap",@"hold",@"fast"][i]];
+}
+- (void)onRightMode:(UIButton *)sender {
+    if((sender.tag==412)!=[self.mapper.profile[@"swipeRight"] boolValue]) [self.mapper flipRightMode];
+}
 - (void)onExport { [self.mapper exportProfile]; }
-- (void)onImport { [self.mapper importProfileFile]; }
-- (void)onPaste { [self.mapper importClipboard]; }
-- (void)onSettingsPage { self.settingsPage=(self.settingsPage+1)%3; [self refresh]; }
+- (void)onImport { [self closeSubpanels]; [self.mapper importProfileFile]; [self refresh]; }
+- (void)onPaste { [self closeSubpanels]; [self.mapper importClipboard]; }
 - (void)onAdvancedSlider:(UISlider *)sender {
-    for (NSString *key in self.advancedSliders) if (self.advancedSliders[key]==sender) {
+    for(NSString *key in self.advancedSliders) if(self.advancedSliders[key]==sender) {
         [self.mapper advancedChanged:key value:sender.value]; break;
     }
 }
-- (void)onStickAction:(UIButton *)sender { [self.mapper stickAction:sender.tag-301 right:self.settingsPage==2]; }
-- (void)onBubble { if (self.editing) { self.panelCollapsed=NO; [self refresh]; } else [self.mapper toggleEditor]; }
-- (void)onClose { [self.mapper toggleEditor]; }
-- (void)onCollapse { self.panelCollapsed=YES; [self refresh]; }
+- (void)onBubble { if(self.editing) { self.panelCollapsed=NO; [self refresh]; } else [self.mapper toggleEditor]; }
+- (void)onClose { [self closeSubpanels]; [self.mapper toggleEditor]; }
+- (void)onCollapse { [self closeSubpanels]; self.panelCollapsed=YES; [self refresh]; }
 - (void)onEnable { [self.mapper toggleEnabled]; }
-- (void)onTest { [self.mapper startTest]; }
-- (void)onRight { [self.mapper flipRightMode]; }
+- (void)onTest { [self closeSubpanels]; [self.mapper startTest]; }
+- (void)onCalibrate { [self closeSubpanels]; [self.mapper requestCalibration]; }
 - (void)onTouchRepair { [self.mapper toggleTouchRepair]; }
-- (void)onReset { [self.mapper resetProfile]; }
+- (void)onReset {
+    if(!self.resetArmed) { self.resetArmed=YES; [self refresh]; return; }
+    [self closeSubpanels]; [self.mapper resetProfile];
+}
 - (void)onExitTest { [self.mapper stopTest]; }
 - (void)onHit { [self.mapper recordHit]; }
-- (void)onPan:(UIPanGestureRecognizer *)pan { GMMarker *m=(GMMarker *)pan.view; if (pan.state==UIGestureRecognizerStateBegan || pan.state==UIGestureRecognizerStateChanged || pan.state==UIGestureRecognizerStateEnded) { [self.mapper marker:m.keyName moved:[pan locationInView:self]]; if (pan.state==UIGestureRecognizerStateEnded) [self.mapper save]; } }
-- (void)onMarkerTap:(UITapGestureRecognizer *)tap { [self.mapper selectMarker:((GMMarker *)tap.view).keyName]; }
-- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event { if (self.hidden || self.alpha<.01 || !self.userInteractionEnabled) return nil; UIView *hit=[super hitTest:p withEvent:event]; return (!self.editing && !self.testing && hit==self)?nil:hit; }
+- (void)onPan:(UIPanGestureRecognizer *)pan {
+    GMMarker *m=(GMMarker *)pan.view;
+    UIGestureRecognizerState state=pan.state;
+    if(state==UIGestureRecognizerStateBegan) {
+        [self closeSubpanels]; self.dragging=YES; [self.mapper selectMarker:m.keyName]; [self layoutIfNeeded];
+    }
+    if(state==UIGestureRecognizerStateBegan||state==UIGestureRecognizerStateChanged||state==UIGestureRecognizerStateEnded) {
+        CGPoint point=[pan locationInView:self];
+        BOOL trash=!self.panelCollapsed && CGRectContainsPoint([self.trashTarget convertRect:self.trashTarget.bounds toView:self],point);
+        self.trashTarget.alpha=trash?1:.75;
+        if(!trash) [self.mapper marker:m.keyName moved:point];
+        if(state==UIGestureRecognizerStateEnded) { self.dragging=NO; if(trash) [self.mapper deleteSelected]; else [self.mapper save]; [self refresh]; }
+    } else if(state==UIGestureRecognizerStateCancelled||state==UIGestureRecognizerStateFailed) {
+        self.dragging=NO; [self.mapper save]; [self refresh];
+    }
+}
+- (void)onMarkerTap:(UITapGestureRecognizer *)tap {
+    [self closeSubpanels]; self.panelCollapsed=NO; self.inspectorOpen=YES;
+    [self.mapper selectMarker:((GMMarker *)tap.view).keyName];
+}
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)event {
+    if(self.hidden||self.alpha<.01||!self.userInteractionEnabled) return nil;
+    UIView *hit=[super hitTest:p withEvent:event]; return (!self.editing&&!self.testing&&hit==self)?nil:hit;
+}
 - (void)layoutSubviews {
     [super layoutSubviews]; CGFloat w=self.bounds.size.width,h=self.bounds.size.height; UIEdgeInsets safe=self.safeAreaInsets;
     CGFloat bx=gm_clamp(w*[self.mapper.profile[@"bubbleX"] doubleValue],safe.left+23,MAX(safe.left+23,w-safe.right-23));
     CGFloat by=gm_clamp(h*[self.mapper.profile[@"bubbleY"] doubleValue],safe.top+18,MAX(safe.top+18,h-safe.bottom-18));
     _bubble.frame=CGRectMake(bx-21,by-16,42,32);
-    CGFloat panelW=MAX(220,MIN(w-safe.left-safe.right-12,470));
-    _panel.frame=CGRectMake(MAX(safe.left+4,(w-panelW)/2),safe.top+4,panelW,self.settingsPage==0?167:240);
-    _status.frame=CGRectMake(8,3,panelW-140,30);
-    _pageButton.frame=CGRectMake(panelW-132,4,78,26);
-    [_panel viewWithTag:103].frame=CGRectMake(panelW-50,4,44,26);
-    NSArray *buttons=@[_enableButton,_testButton,_rightModeButton,_touchRepairButton,[_panel viewWithTag:101],[_panel viewWithTag:102]];
-    CGFloat bw=(panelW-32)/6;
-    for (NSUInteger i=0;i<buttons.count;i++) ((UIView *)buttons[i]).frame=CGRectMake(6+i*(bw+4),34,bw,30);
-    CGFloat cw=(panelW-28)/4;
-    CGFloat aw=(panelW-24)/4;
-    for (NSUInteger i=0;i<4;i++) [_panel viewWithTag:201+i].frame=CGRectMake(6+i*(aw+4),72,aw,25);
-    _selectionLabel.frame=CGRectMake(6,101,panelW*.32,25);
-    CGFloat sw=(panelW*.68-21)/3;
-    NSArray *selection=@[_selectedEnable,_selectedMode,_selectedDelete];
-    for (NSUInteger i=0;i<3;i++) ((UIView *)selection[i]).frame=CGRectMake(panelW*.32+6+i*(sw+4),101,sw,25);
-    CGFloat fw=(panelW-20)/3;
-    for (NSUInteger i=0;i<3;i++) [_panel viewWithTag:211+i].frame=CGRectMake(6+i*(fw+4),132,fw,25);
-    NSArray *options=self.settingsPage==1?GMLeftOptions():([self.mapper.profile[@"swipeRight"] boolValue]?GMRightOptions():GMExtraRightOptions());
-    for (NSUInteger i=0;i<options.count;i++) {
-        NSString *key=options[i]; CGFloat xx=8+(i%4)*(cw+4), yy=70+(i/4)*48;
-        self.advancedLabels[key].frame=CGRectMake(xx,yy,cw,15);
-        self.advancedSliders[key].frame=CGRectMake(xx,yy+15,cw,29);
+    CGFloat panelW=MIN(MAX(0,w-safe.left-safe.right-12),500), x=safe.left+(w-safe.left-safe.right-panelW)/2;
+    _panel.frame=CGRectMake(x,safe.top+6,panelW,67);
+    GMButtonRow(@[_enableButton,_addButton,_moreButton,_collapseButton,_saveButton],CGRectMake(6,6,panelW-12,35),5,5);
+    _status.frame=CGRectMake(10,43,panelW-20,18);
+    _trashTarget.frame=CGRectMake(6,6,panelW-12,55);
+    _palette.frame=CGRectMake(x,CGRectGetMaxY(_panel.frame)+5,panelW,134);
+    _paletteLabel.frame=CGRectMake(9,5,panelW-18,20);
+    GMButtonRow(_paletteKeys,CGRectMake(6,29,panelW-12,99),6,5);
+    _morePanel.frame=CGRectMake(x,CGRectGetMaxY(_panel.frame)+5,panelW,114);
+    GMButtonRow(_moreActions,CGRectMake(6,6,panelW-12,102),4,5);
+
+    NSString *selected=self.mapper.selectedKey;
+    BOOL ls=[selected isEqual:@"LS"],rs=[selected isEqual:@"RS"],stick=ls||rs;
+    BOOL swipe=rs&&[self.mapper.profile[@"swipeRight"] boolValue];
+    CGFloat insH=rs?152:ls?113:84;
+    _inspector.frame=CGRectMake(x,MAX(CGRectGetMaxY(_panel.frame)+5,h-safe.bottom-insH-6),panelW,insH);
+    _selectionLabel.frame=CGRectMake(12,4,panelW-140,32);
+    _selectedDelete.frame=CGRectMake(panelW-122,6,54,28);
+    _dismissInspector.frame=CGRectMake(panelW-63,6,57,28);
+    GMButtonRow(_modeButtons,CGRectMake(6,40,panelW-12,37),3,5);
+    GMButtonRow(_rightModeButtons,CGRectMake(6,40,panelW-12,32),2,5);
+    NSArray *keys=ls?@[@"radius",@"sensitivity"]:@[@"rightRadius",@"rightSensitivity"];
+    CGFloat rowY=rs?78:40;
+    for(NSUInteger i=0;i<keys.count;i++) {
+        NSString *k=keys[i]; CGFloat yy=rowY+i*32;
+        _advancedLabels[k].frame=CGRectMake(12,yy,110,30);
+        _advancedSliders[k].frame=CGRectMake(125,yy,panelW-139,30);
     }
-    CGFloat actionW=(panelW-30)/4;
-    for (NSUInteger i=0;i<self.stickButtons.count;i++) self.stickButtons[i].frame=CGRectMake(6+(i%4)*(actionW+6),164+(i/4)*25,actionW,23);
-    _stickLive.frame=CGRectMake(8,215,panelW-16,12);
-    _stickHelp.frame=CGRectMake(8,227,panelW-16,12);
-    NSString *stick=self.settingsPage==1?@"LS":@"RS"; CGPoint cp=[self.mapper markerPointFor:stick];
-    CGRect gb=GMGameBounds(self.mapper.window); CGFloat shortSide=MIN(gb.size.width,gb.size.height);
-    if (self.settingsPage==2 && [self.mapper.profile[@"swipeRight"] boolValue]) {
-        CGPoint gp=[self.mapper pointFor:stick]; double range=shortSide*[self.mapper.profile[@"cameraRange"] doubleValue];
-        GMRect lim=gm_camera_bounds((GMPoint){gp.x,gp.y},(GMRect){CGRectGetMinX(gb)+2,CGRectGetMinY(gb)+2,CGRectGetMaxX(gb)-2,CGRectGetMaxY(gb)-2},range);
-        CGRect r=CGRectMake(lim.minX,lim.minY,lim.maxX-lim.minX,lim.maxY-lim.minY);
-        CGRect wr=[self.mapper.window convertRect:r toWindow:self.mapper.overlayWindow];
-        _rangePreview.frame=[self.mapper.overlayWindow convertRect:wr toView:self]; _rangePreview.layer.cornerRadius=8;
-    } else {
-        CGFloat rad=shortSide*[self.mapper.profile[self.settingsPage==1?@"radius":@"rightRadius"] doubleValue];
-        _rangePreview.frame=CGRectMake(cp.x-rad,cp.y-rad,rad*2,rad*2); _rangePreview.layer.cornerRadius=rad;
+
+    if(stick) {
+        CGPoint cp=[self.mapper markerPointFor:selected]; CGRect gb=GMGameBounds(self.mapper.window);
+        CGFloat shortSide=MIN(gb.size.width,gb.size.height);
+        if(swipe) {
+            CGPoint gp=[self.mapper pointFor:selected]; double range=shortSide*[self.mapper.profile[@"cameraRange"] doubleValue];
+            GMRect lim=gm_camera_bounds((GMPoint){gp.x,gp.y},(GMRect){CGRectGetMinX(gb)+2,CGRectGetMinY(gb)+2,CGRectGetMaxX(gb)-2,CGRectGetMaxY(gb)-2},range);
+            CGRect r=CGRectMake(lim.minX,lim.minY,lim.maxX-lim.minX,lim.maxY-lim.minY);
+            if(self.mapper.overlayWindow) {
+                CGRect wr=[self.mapper.window convertRect:r toWindow:self.mapper.overlayWindow];
+                r=[self.mapper.overlayWindow convertRect:wr toView:self];
+            }
+            _rangePreview.frame=r; _rangePreview.layer.cornerRadius=8;
+        } else {
+            CGFloat rad=shortSide*[self.mapper.profile[ls?@"radius":@"rightRadius"] doubleValue];
+            _rangePreview.frame=CGRectMake(cp.x-rad,cp.y-rad,rad*2,rad*2); _rangePreview.layer.cornerRadius=rad;
+        }
     }
-    for (NSString *k in _markers) { GMMarker *m=_markers[k]; CGFloat size=([k isEqual:@"LS"]||[k isEqual:@"RS"])?54:42; m.bounds=CGRectMake(0,0,size,size); m.center=[self.mapper markerPointFor:k]; m.layer.cornerRadius=size/2; }
+    for(NSString *k in _markers) {
+        GMMarker *m=_markers[k]; CGFloat size=GMStickKey(k)?54:42;
+        m.bounds=CGRectMake(0,0,size,size); m.center=[self.mapper markerPointFor:k]; m.layer.cornerRadius=size/2;
+    }
     _testResult.frame=CGRectMake(safe.left+12,safe.top+4,w-safe.left-safe.right-24,64);
     CGFloat freeW=w-safe.left-safe.right;
     CGFloat targetW=MIN(freeW*.29,180), padW=MIN(freeW*.31,210), padH=MIN(MAX(h-safe.top-safe.bottom-125,70),160);
@@ -437,62 +533,52 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     _exitTest.frame=CGRectMake((w-120)/2,MAX(safe.top+126,h-safe.bottom-60),120,40);
 }
 - (void)refresh {
-    [self syncMarkers];
-    self.backgroundColor=self.testing?[UIColor colorWithRed:.05 green:.08 blue:.12 alpha:.94]:(self.editing?[UIColor colorWithWhite:0 alpha:.17]:UIColor.clearColor);
-    self.panel.hidden=!self.editing||self.panelCollapsed; self.bubble.hidden=self.testing||(self.editing&&!self.panelCollapsed);
-    [self.bubble setTitle:self.editing?@"面板":@"GM" forState:UIControlStateNormal];
-    if (!self.bubble.hidden) [self bringSubviewToFront:self.bubble];
-    self.testTarget.hidden=!self.testing; self.testLS.hidden=!self.testing; self.testRS.hidden=!self.testing; self.testResult.hidden=!self.testing; self.exitTest.hidden=!self.testing;
-    [self.enableButton setTitle:self.mapper.enabled?@"已启用":@"启用" forState:UIControlStateNormal];
-    self.enableButton.backgroundColor=self.mapper.enabled?[UIColor colorWithRed:.05 green:.40 blue:.29 alpha:1]:[UIColor colorWithWhite:.25 alpha:1];
-    [self.rightModeButton setTitle:[self.mapper.profile[@"swipeRight"] boolValue]?@"RS:滑动":@"RS:摇杆" forState:UIControlStateNormal];
-    BOOL fixSelected=[self.mapper touchRepairSelected];
-    self.touchRepairButton.enabled=[self.mapper.orientation isEqual:@"landscape"];
-    NSString *fixTitle=fixSelected?@"修复:开":@"触摸修复";
-    if (!fixSelected && ![self.mapper.profile[@"touchFixSide"] isEqual:@"off"]) fixTitle=@"修复:另一侧";
-    [self.touchRepairButton setTitle:fixTitle forState:UIControlStateNormal];
-    self.touchRepairButton.backgroundColor=fixSelected?[UIColor colorWithRed:.05 green:.40 blue:.29 alpha:1]:[UIColor colorWithWhite:.25 alpha:1];
-    self.status.text=[self.mapper statusText];
+    [self syncMarkers]; BOOL open=self.editing&&!self.panelCollapsed;
+    _panel.hidden=!open; _bubble.hidden=self.testing||open;
+    [_bubble setTitle:self.editing?@"面板":@"GM" forState:UIControlStateNormal];
+    if(!_bubble.hidden) [self bringSubviewToFront:_bubble];
+    _palette.hidden=!open||!self.paletteOpen||self.dragging;
+    _morePanel.hidden=!open||!self.moreOpen||self.dragging;
     NSString *selected=self.mapper.selectedKey;
     NSDictionary *binding=selected?self.mapper.profile[@"bindings"][selected]:nil;
-    _selectionLabel.text=selected?[NSString stringWithFormat:@"已选 %@",selected]:@"点击选择标记";
-    _selectedEnable.enabled=binding!=nil; [_selectedEnable setTitle:[binding[@"on"] boolValue]?@"停用":@"启用" forState:UIControlStateNormal];
-    _selectedMode.enabled=binding!=nil && !GMStickKey(selected); [_selectedMode setTitle:[binding[@"mode"] isEqual:@"hold"]?@"按住":([binding[@"mode"] isEqual:@"fast"]?@"极速点按":@"点按") forState:UIControlStateNormal];
-    _selectedDelete.enabled=binding!=nil && ![GMKeys() containsObject:selected];
-    BOOL base=self.settingsPage==0, left=self.settingsPage==1;
-    [self.pageButton setTitle:base?@"左摇杆":(left?@"右摇杆":@"按键设置") forState:UIControlStateNormal];
-    for (UIView *v in @[_selectionLabel,_selectedEnable,_selectedMode,_selectedDelete]) v.hidden=!base;
-    for (NSUInteger i=0;i<4;i++) [_panel viewWithTag:201+i].hidden=!base;
-    for (NSUInteger i=0;i<3;i++) [_panel viewWithTag:211+i].hidden=!base;
+    BOOL active=[binding[@"on"] boolValue], ls=[selected isEqual:@"LS"], rs=[selected isEqual:@"RS"];
+    _inspector.hidden=!open||!self.inspectorOpen||!active||self.dragging;
+    _trashTarget.hidden=!open||!self.dragging;
+    for(UIView *v in @[_status,_enableButton,_addButton,_moreButton,_collapseButton,_saveButton]) v.hidden=self.dragging;
+    _testTarget.hidden=!self.testing; _testLS.hidden=!self.testing; _testRS.hidden=!self.testing; _testResult.hidden=!self.testing; _exitTest.hidden=!self.testing;
+    [_enableButton setTitle:self.mapper.enabled?@"映射开启":@"映射关闭" forState:UIControlStateNormal]; GMButtonHighlight(_enableButton,self.mapper.enabled);
+    GMButtonHighlight(_addButton,self.paletteOpen); GMButtonHighlight(_moreButton,self.moreOpen); GMButtonHighlight(_saveButton,YES);
+    _status.text=[self.mapper statusText];
+    for(NSUInteger i=0;i<_paletteKeys.count;i++) GMButtonHighlight(_paletteKeys[i],[self.mapper bindingOn:GMKeys()[i]]);
+    BOOL fix=[self.mapper touchRepairSelected];
+    _touchRepairButton.enabled=[self.mapper.orientation isEqual:@"landscape"];
+    [_touchRepairButton setTitle:fix?@"触摸修复:开":@"触摸修复" forState:UIControlStateNormal]; GMButtonHighlight(_touchRepairButton,fix);
+    [_resetButton setTitle:self.resetArmed?@"再次点击重置":@"重置方案" forState:UIControlStateNormal];
+    _selectionLabel.text=ls?@"左摇杆":rs?@"右摇杆":selected?[NSString stringWithFormat:@"%@ · 按键属性",selected]:@"";
+    for(NSUInteger i=0;i<_modeButtons.count;i++) {
+        UIButton *b=_modeButtons[i]; b.hidden=ls||rs; GMButtonHighlight(b,[binding[@"mode"] isEqual:@[@"tap",@"hold",@"fast"][i]]);
+    }
     BOOL swipe=[self.mapper.profile[@"swipeRight"] boolValue];
-    NSArray *options=left?GMLeftOptions():(swipe?GMRightOptions():GMExtraRightOptions());
-    NSDictionary *names=@{@"deadzone":@"死区",@"sensitivity":@"灵敏度",@"radius":@"半径",@"leftPower":@"曲线",@"leftMin":@"起步幅度",@"outer":@"外圈",@"smoothing":@"平滑",
-        @"rightDeadzone":@"死区",@"rightSensitivity":@"灵敏度",@"rightRadius":swipe?@"滑速":@"半径",@"rightPower":@"曲线",@"rightVertical":@"垂直",@"rightOuter":@"外圈",@"rightSmoothing":@"平滑",@"cameraRange":@"滑区",@"rightMin":@"起步幅度"};
-    for (NSString *key in self.advancedSliders) {
-        BOOL show=!base && [options containsObject:key]; double value=[self.mapper.profile[key] doubleValue];
-        self.advancedSliders[key].hidden=!show; self.advancedSliders[key].value=value;
-        UILabel *label=self.advancedLabels[key]; label.hidden=!show;
-        BOOL percent=[@[@"deadzone",@"radius",@"leftMin",@"outer",@"rightDeadzone",@"rightRadius",@"rightOuter",@"cameraRange",@"rightMin"] containsObject:key];
-        BOOL ms=[@[@"smoothing",@"rightSmoothing"] containsObject:key];
-        label.text=[NSString stringWithFormat:@"%@ %@",names[key],percent?[NSString stringWithFormat:@"%.0f%%",value*100]:(ms?[NSString stringWithFormat:@"%.0fms",value]:[NSString stringWithFormat:@"%.2f",value])];
+    for(NSUInteger i=0;i<_rightModeButtons.count;i++) { _rightModeButtons[i].hidden=!rs; GMButtonHighlight(_rightModeButtons[i],swipe==(i==1)); }
+    for(NSString *k in _advancedSliders) {
+        BOOL isRight=[k hasPrefix:@"right"], show=(ls&&!isRight)||(rs&&isRight);
+        UISlider *slider=_advancedSliders[k]; slider.hidden=!show;
+        double v=[self.mapper.profile[k] doubleValue]; if(!slider.tracking) slider.value=v;
+        UILabel *label=_advancedLabels[k]; label.hidden=!show;
+        BOOL radius=[k.lowercaseString hasSuffix:@"radius"];
+        label.text=radius?[NSString stringWithFormat:@"%@ %.0f%%",rs&&swipe?@"滑动速度":@"范围",v*100]:[NSString stringWithFormat:@"灵敏度 %.0f%%",v*100];
     }
-    NSDictionary *p=self.mapper.profile;
-    NSString *prefix=left?@"left":@"right";
-    BOOL ix=[p[[prefix stringByAppendingString:@"InvertX"]] boolValue],iy=[p[[prefix stringByAppendingString:@"InvertY"]] boolValue];
-    BOOL warm=[p[[prefix stringByAppendingString:@"Warm"]] boolValue];
-    NSArray *titles=@[ix?@"水平:反向":@"水平:正常",iy?@"垂直:反向":@"垂直:正常",warm?@"起步:兼容":@"起步:即时",
-        left||!swipe?@"恢复推荐":([p[@"rightLong"] boolValue]?@"滑动:长程":@"滑动:中心"),
-        left||!swipe?@"归中校准":([p[@"rightPaced"] boolValue]?@"续滑:分帧":@"续滑:即时"),
-        left||!swipe?@"清除校准":@"归中校准",@"恢复推荐",@"清除校准"];
-    for(NSUInteger i=0;i<self.stickButtons.count;i++) {
-        UIButton *b=self.stickButtons[i]; b.hidden=base||((left||!swipe)&&i>=6); [b setTitle:titles[i] forState:UIControlStateNormal];
+    _rangePreview.hidden=!self.editing||!active||!(ls||rs)||(!self.inspectorOpen&&!self.dragging);
+    for(NSString *k in self.markers) {
+        GMMarker *m=self.markers[k]; BOOL on=[self.mapper bindingOn:k], chosen=[k isEqual:selected];
+        m.hidden=!self.editing||!on;
+        m.backgroundColor=chosen?[UIColor colorWithRed:.06 green:.49 blue:.43 alpha:.95]:[UIColor colorWithRed:.08 green:.16 blue:.22 alpha:.82];
+        m.layer.borderColor=chosen?GMAccent().CGColor:[UIColor colorWithWhite:1 alpha:.82].CGColor;
+        m.layer.borderWidth=chosen?3:1.5;
+        if(chosen) [self insertSubview:m belowSubview:_panel];
     }
-    _rangePreview.hidden=!self.editing||base; _stickLive.hidden=base; _stickHelp.hidden=base;
-    _stickHelp.text=left?@"兼容起步先按中心再移动；绿色圈为摇杆范围":(swipe?@"绿色区域请避开按钮；长程需确认区域内均可滑动":@"用于游戏自带右侧虚拟摇杆；绿色圈为范围");
-    [self.mapper refreshLive];
-    for (NSString *k in self.markers) { UILabel *m=self.markers[k]; BOOL on=[self.mapper.profile[@"bindings"][k][@"on"] boolValue]; m.hidden=!self.editing; m.backgroundColor=on?[UIColor colorWithRed:.04 green:.42 blue:.30 alpha:.85]:[UIColor colorWithWhite:.16 alpha:.72]; m.layer.borderColor=([k isEqualToString:self.mapper.selectedKey]?UIColor.yellowColor:(on?GMAccent():[UIColor colorWithWhite:.7 alpha:.6])).CGColor; m.layer.borderWidth=[k isEqualToString:self.mapper.selectedKey]?3:2; }
-    self.testResult.text=[NSString stringWithFormat:@"多点触摸自检 · 同时操作 LS / RS / A\nA 实际点击：%lu · 事件帧：%lu\n%@",(unsigned long)self.mapper.testHits,(unsigned long)(self.mapper.touch.sentFrames-self.mapper.testFrames),[self.mapper statusText]];
-    if (!CGRectEqualToRect(self.bounds,CGRectZero)) [self setNeedsLayout];
+    _testResult.text=[NSString stringWithFormat:@"多点触摸自检 · 同时操作 LS / RS / A\nA 实际点击：%lu · 事件帧：%lu\n%@",(unsigned long)self.mapper.testHits,(unsigned long)(self.mapper.touch.sentFrames-self.mapper.testFrames),[self.mapper statusText]];
+    if(!CGRectIsEmpty(self.bounds)) [self setNeedsLayout];
 }
 @end
 
@@ -504,7 +590,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     if ([stored isKindOfClass:NSDictionary.class]) for (NSString *k in @[@"portrait",@"landscape"]) if (stored[k]) self.profiles[k]=GMParseProfile(stored[k]);
 }
 - (void)install {
-    self.touch=[GMTouchEngine new]; self.down=[NSMutableDictionary new]; self.tapDeadlines=[NSMutableDictionary new]; self.waitNeutral=YES; self.note=@"拖动定位 · 点击选择 · +键增加";
+    self.touch=[GMTouchEngine new]; self.down=[NSMutableDictionary new]; self.tapDeadlines=[NSMutableDictionary new]; self.waitNeutral=YES; self.note=@"添加按键后拖动定位";
     [self loadProfilesFor:nil];
     NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(onInactive:) name:UIApplicationWillResignActiveNotification object:nil];
@@ -521,7 +607,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
     if (self.active) [self ensureTop];
-    NSLog(@"[GamepadMapper 1.3] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"[GamepadMapper 1.4] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
 - (void)onControllerChange:(NSNotification *)n {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -630,7 +716,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
     if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
     if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
-    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.3] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.4] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
 }
 - (void)ensureTop {
     if (!self.active || self.filePicker) return;
@@ -682,15 +768,28 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     }
     self.note=@"每个 ABXY 键最多 8 个点"; [self.overlay refresh];
 }
+- (void)addMapping:(NSString *)key {
+    if(![GMKeys() containsObject:key]) return;
+    NSMutableDictionary *b=self.profile[@"bindings"][key];
+    if([b[@"on"] boolValue] && [GMFaceKeys() containsObject:key]) { [self addFacePoint:key]; return; }
+    b[@"on"]=@YES; self.selectedKey=key; self.note=[NSString stringWithFormat:@"%@ · 拖动到游戏按键",key];
+    [self save]; [self.overlay refresh];
+}
 - (void)deleteSelected {
-    NSString *key=self.selectedKey; if (!key || [GMKeys() containsObject:key]) return;
-    [self.profile[@"bindings"] removeObjectForKey:key]; self.selectedKey=nil; [self save]; [self.overlay refresh];
+    NSString *key=self.selectedKey; if(!key) return;
+    if([GMKeys() containsObject:key]) self.profile[@"bindings"][key][@"on"]=@NO;
+    else [self.profile[@"bindings"] removeObjectForKey:key];
+    self.note=[NSString stringWithFormat:@"已删除 %@",key]; self.selectedKey=nil; [self save]; [self.overlay refresh];
 }
 - (void)toggleSelectedEnabled { [self toggleBinding:self.selectedKey]; }
+- (void)setSelectedMode:(NSString *)mode {
+    NSString *key=self.selectedKey; if(!key||GMStickKey(key)||![@[@"tap",@"hold",@"fast"] containsObject:mode]) return;
+    NSMutableDictionary *b=self.profile[@"bindings"][key]; if(!b) return;
+    b[@"mode"]=mode; [self save]; [self.overlay refresh];
+}
 - (void)toggleSelectedMode {
-    NSString *key=self.selectedKey; if (!key || GMStickKey(key)) return;
-    NSMutableDictionary *b=self.profile[@"bindings"][key]; if (!b) return;
-    NSString *mode=b[@"mode"]; b[@"mode"]=[mode isEqual:@"hold"]?@"tap":([mode isEqual:@"fast"]?@"hold":@"fast"); [self save]; [self.overlay refresh];
+    NSString *mode=self.selectedKey?self.profile[@"bindings"][self.selectedKey][@"mode"]:nil;
+    [self setSelectedMode:[mode isEqual:@"hold"]?@"tap":([mode isEqual:@"fast"]?@"hold":@"fast")];
 }
 - (void)moveBubble:(CGPoint)p save:(BOOL)save {
     CGRect r=self.overlay.bounds; if (CGRectIsEmpty(r)) return;
@@ -768,7 +867,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { if (controller==self.filePicker) [self finishPicker]; }
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController { if (presentationController.presentedViewController==self.filePicker) [self finishPicker]; }
-- (void)toggleEditor { if (self.overlay.testing) { [self stopTest]; return; } [self clearInputs]; self.overlay.editing=!self.overlay.editing; self.overlay.panelCollapsed=NO; if (!self.overlay.editing) [self save]; [self syncTouchRepair]; [self.overlay refresh]; }
+- (void)toggleEditor { if (self.overlay.testing) { [self stopTest]; return; } [self clearInputs]; self.overlay.editing=!self.overlay.editing; self.overlay.panelCollapsed=NO; [self.overlay closeSubpanels]; if (!self.overlay.editing) [self save]; [self syncTouchRepair]; [self.overlay refresh]; }
 - (void)toggleEnabled { [self clearInputs]; if (!self.enabled) [self.touch resetFailure]; self.enabled=!self.enabled; self.profile[@"enabled"]=@(self.enabled); [self save]; [self.overlay refresh]; }
 - (BOOL)touchRepairSelected {
     NSString *side=GMLandscapeSide(self.window);
@@ -876,19 +975,13 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     }
     [self.overlay refresh];
 }
-- (void)refreshLive {
-    if(!self.overlay || self.overlay.settingsPage==0) return;
-    BOOL right=self.overlay.settingsPage==2; GMPoint raw=right?self.rawRight:self.rawLeft;
-    GMStickSample result=right?self.liveRight:self.liveLeft;
-    self.overlay.stickLive.text=[NSString stringWithFormat:@"输入 %+.2f %+.2f  ·  输出 %+.2f %+.2f  ·  %@",raw.x,raw.y,result.vector.x,result.vector.y,result.active?@"有效":@"归中"];
-}
 - (void)startTest { [self clearInputs]; [self.touch resetFailure]; self.testHits=0; self.testFrames=self.touch.sentFrames; [self.overlay.testLS reset]; [self.overlay.testRS reset]; self.overlay.editing=NO; self.overlay.testing=YES; [self syncTouchRepair]; [self.overlay refresh]; [self.overlay layoutIfNeeded]; }
 - (void)stopTest { [self clearInputs]; [self writeDiagnostic]; self.overlay.testing=NO; self.overlay.editing=YES; self.overlay.panelCollapsed=NO; [self syncTouchRepair]; [self.overlay refresh]; }
 - (void)recordHit { if (!self.inTestDispatch) return; self.testHits++; [self.overlay refresh]; }
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.3\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.4\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {
@@ -1108,7 +1201,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     if (!p) {
         if(self.touch.activeCount) [self clearInputs];
         self.rawLeft=self.rawRight=(GMPoint){0,0}; self.liveLeft=self.liveRight=(GMStickSample){0};
-        if(now-self.lastLive>.1) { self.lastLive=now; [self refreshLive]; }
+        
         return;
     }
     self.rawLeft=(GMPoint){p.leftThumbstick.xAxis.value,p.leftThumbstick.yAxis.value};
@@ -1119,7 +1212,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     GMStickSample rs=gm_stick_pro(&rf,self.rawRight.x,self.rawRight.y,[self stickConfig:YES],dt);
     self.leftFilter=lf; self.rightFilter=rf; self.liveLeft=ls; self.liveRight=rs;
     if (now-self.lastStatus>.4) { self.lastStatus=now; if(self.overlay.editing||self.overlay.testing) [self.overlay refresh]; }
-    if (self.overlay.editing && now-self.lastLive>.10) { self.lastLive=now; [self refreshLive]; }
+    
     if(self.overlay.editing || (!self.enabled&&!self.overlay.testing) || self.touch.failure) return;
     NSDictionary *buttons=[self buttons:p];
     if (self.waitNeutral) { if ([buttons.allValues containsObject:@YES] || (ls.active&&[self stickEnabled:@"LS"]) || (rs.active&&[self stickEnabled:@"RS"])) return; self.waitNeutral=NO; }
