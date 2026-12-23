@@ -9,7 +9,7 @@ def edit(path,a,b):
     s=p.read_text()
     assert s.count(a)==1,(path,a,s.count(a))
     p.write_text(s.replace(a,b,1))
-for filename in ['legacy_audio.rs','legacy_archive.rs','legacy_catalog.rs','legacy_launcher.rs','legacy_ui.m']:
+for filename in ['legacy_audio.rs','legacy_archive.rs','legacy_catalog.rs','legacy_launcher.rs','legacy_ui.m','legacy_surface_geometry.h']:
     shutil.copy2(here/filename,root/'src'/filename)
 edit('src/lib.rs','#[cfg(target_os = "ios")]\nmod ios_landing;',
      '#[cfg(target_os = "ios")]\nmod ios_landing;\nmod legacy_archive;\nmod legacy_audio;\n#[cfg(any(target_os = "ios",test))]\nmod legacy_catalog;\n#[cfg(target_os = "ios")]\nmod legacy_launcher;\n#[cfg(target_os = "ios")]\npub use legacy_launcher::show as show_legacy_launcher;')
@@ -84,7 +84,9 @@ edit('src/ios_landing_bridge.m','NSUInteger touchhle_ios_host_orientation_mask(U
         if (strcmp(hint,"Portrait")==0 || strstr(hint,"Portrait ") || strstr(hint," Portrait")) mask|=UIInterfaceOrientationMaskPortrait;
         if (mask) return mask;
     }
-    if (strcmp(legacy,"landscape")==0) return UIInterfaceOrientationMaskLandscape;
+    if (strcmp(legacy,"landscape-left")==0) return UIInterfaceOrientationMaskLandscapeLeft;
+    if (strcmp(legacy,"landscape-right")==0) return UIInterfaceOrientationMaskLandscapeRight;
+    if (strcmp(legacy,"upside-down")==0) return UIInterfaceOrientationMaskPortraitUpsideDown;
     return UIInterfaceOrientationMaskAllButUpsideDown;
 }
 static NSUInteger touchhle_unused_ds_host_orientation_mask(UIWindowScene *scene) {''')
@@ -95,7 +97,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.10'").replace("BUILD='114'","BUILD='11'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.11'").replace("BUILD='114'","BUILD='12'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -111,7 +113,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.10','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. No JIT.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.11','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. JIT requires prior host authorization; interpreter works without it.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 
@@ -502,6 +504,7 @@ edit('src/window.rs', finger, finger + '''
                                     let (w, h) = window.size_unrotated_unscaled();
                                     return Some((u * w as f32, v * h as f32));
                                 }
+                                2 => return Some(transform_viewport_coords(window,(u,v),(0,0,1,1))),
                                 _ => {}
                             }
                         }''')
@@ -551,3 +554,138 @@ edit('src/frameworks/opengles/gles_guest.rs',
         let scale=env.options.scale_hack.get().clamp(1,4) as GLsizei;
         (width*scale,height*scale)
     } else { (width,height) };''')
+
+# Preserve the actual guest device class and interface direction. UIKit's
+# interface left/right names are intentionally opposite to device rotation.
+p=root/'src/bundle.rs'; s=p.read_text()
+a='    pub fn supported_interface_orientations(&self) -> Vec<&str> {'
+assert s.count(a)==1
+s=s.replace(a,a+'''
+        self.supported_interface_orientations_for_device(false)
+    }
+
+    pub fn supported_interface_orientations_for_device(&self, ipad: bool) -> Vec<&str> {''')
+a='if let Some(v) = self.plist.get("UISupportedInterfaceOrientations") {'
+assert s.count(a)==1
+s=s.replace(a,'''if let Some(v) = (if ipad {
+            self.plist.get("UISupportedInterfaceOrientations~ipad")
+        } else { None }).or_else(|| self.plist.get("UISupportedInterfaceOrientations")) {''')
+p.write_text(s)
+p=root/'src/environment.rs';s=p.read_text()
+a=s.index('        // Certain apps need to launch in a non-portrait orientation')
+b=s.index('        let device_family_override = options.device_family;',a)
+orientation=s[a:b].replace('.supported_interface_orientations()', '.supported_interface_orientations_for_device(device_family.is_ipad())')
+orientation=orientation.replace('window::DeviceOrientation::Portrait\n                    }\n\n                    other', 'window::DeviceOrientation::PortraitUpsideDown\n                    }\n\n                    other')
+# Do orientation calculation only AFTER the guest model is selected.
+s=s[:a]+s[b:]
+a='        options.device_family = Some(device_family);'
+assert s.count(a)==1
+s=s.replace(a,a+'\n\n'+orientation)
+p.write_text(s)
+
+# Publish the *same normalized touch viewport* used by SDL's Finger events.
+# This is refreshed on window resize/rotation, not inferred from a device name.
+edit('src/window.rs','        self.last_polled = now;\n        self.ds_poll_control_inbox();',
+     '''        self.last_polled = now;
+        #[cfg(target_os = "ios")]
+        {
+            let (dw,dh)=self.window.drawable_size();
+            let (x,y,w,h)=self.viewport_for_drawable(Some((dw,dh)));
+            if dw>0 && dh>0 && w>0 && h>0 {
+                extern "C" { fn legacy_mapper_viewport(window:*mut sdl2_sys::SDL_Window,x:f64,y:f64,w:f64,h:f64); }
+                unsafe { legacy_mapper_viewport(self.window.raw(), x as f64/dw as f64, y as f64/dh as f64, w as f64/dw as f64,h as f64/dh as f64); }
+            }
+        }
+        self.ds_poll_control_inbox();''')
+
+# Device build contains both backends. It requests no new code signing
+# entitlement and remains interpreter-capable without host JIT permission.
+edit('tools/ios-ci/build.py',"""features = 'static,cpu-aot-strict' if strict_aot else 'static,cpu-interpreter'""",
+     """features = 'static,cpu-interpreter,cpu-dynarmic' if args.stage == 'device-host' else ('static,cpu-aot-strict' if strict_aot else 'static,cpu-interpreter')""")
+edit('tools/ios-ci/build.py','            strict_aot=aot_receipt,','            strict_aot=aot_receipt,\n            jit_backend="cpu-dynarmic" in features,')
+edit('tools/ios-ci/package_host.py','performance_scale=1, strict_aot=None):','performance_scale=1, strict_aot=None, jit_backend=False):')
+edit('tools/ios-ci/package_host.py',"'entitlements':{},'jit':False,","'entitlements':{},'jit':jit_backend,")
+edit('tools/ios-ci/package_host.py',"'cpu_features':['cpu-interpreter'] if strict_aot is None else ['cpu-aot-strict'],","'cpu_features':(['cpu-interpreter','cpu-dynarmic'] if jit_backend else ['cpu-interpreter']) if strict_aot is None else ['cpu-aot-strict'],")
+edit('src/ios_host.rs', '        std::env::set_var("TOUCHHLE_IOS_DISPLAY", "0");',
+     '''        std::env::set_var("TOUCHHLE_IOS_DISPLAY", "0");
+        std::env::set_var("TOUCHHLE_CPU_BACKEND", game.cpu_backend);
+        std::env::set_var("LEGACYHLE_GUEST_ID", &game.id);''')
+edit('src/ios_host.rs','        if game.render_scale>1 {','''        if let Some(arg)=game.rotation_override { args.push(arg.to_owned()); }
+        eprintln!("[LegacyHLE] selected CPU backend: {}", game.cpu_backend);
+        if game.render_scale>1 {''')
+# Remove misleading initial log line: the backend is selected in the library.
+edit('src/ios_host.rs','/ {backend} / no JIT','/ {backend} / launcher chooses final backend')
+# Pin the public Dynarmic implementation used by HyperHLE. The dependency
+# is not shipped in the original interpreter-only source checkout.
+edit('tools/ios-ci/fetch-public.py','dependencies=[','''dependencies=[
+ ('KlugKlugTG/dynarmic','dbbbd5afffe34672df237bb23db2da49f4ec440c','vendor/dynarmic'),''')
+print("PASS: dual-backend build and device-specific interface orientation")
+# CMake's iOS target must use the ARM64 backend and host-independent Boost headers.
+edit('src/cpu/dynarmic_wrapper/build.rs','    // dynarmic can\'t be dynamically linked',
+     '''    if os.eq_ignore_ascii_case("ios") {
+        build.define("ARCHITECTURE", "arm64");
+        build.define("Boost_NO_BOOST_CMAKE", "ON");
+        build.define("CMAKE_POLICY_DEFAULT_CMP0167", "OLD");
+        build.define("DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT", "ON");
+    }
+    // dynarmic can't be dynamically linked''')
+
+edit('tools/ios-ci/build.py', "'cpu_backend':'static-aot' if strict_aot else 'interpreter',", "'cpu_backend':'static-aot' if strict_aot else ('dynarmic-or-interpreter' if args.stage=='device-host' else 'interpreter'),")
+edit('tools/ios-ci/build.py', "'jit':False,'game_data_uploaded':False,", "'jit':args.stage=='device-host','game_data_uploaded':False,")
+
+# A denied/failed JIT code-cache allocation must not unwind C++ through Rust.
+# Fall back to a clean interpreter context if construction fails before any
+# guest instruction can execute. Later runtime JIT failures cannot safely be
+# recovered by switching CPU state mid-block.
+edit('src/cpu/dynarmic_wrapper/lib.cpp',
+     '  return new DynarmicWrapper(direct_memory_access_ptr, null_page_count);',
+     '''  try {
+    return new DynarmicWrapper(direct_memory_access_ptr, null_page_count);
+  } catch (...) {
+    std::fprintf(stderr, "[LegacyHLE] Dynarmic initialization failed\\n");
+    return nullptr;
+  }''')
+edit('src/cpu/dynarmic.rs','    pub fn new(direct_memory_access: Option<&mut Mem>) -> Cpu {',
+     '''    pub fn new(direct_memory_access: Option<&mut Mem>) -> Cpu {
+        Self::try_new(direct_memory_access).expect("Dynarmic initialization failed")
+    }
+    pub fn try_new(direct_memory_access: Option<&mut Mem>) -> Option<Cpu> {''')
+edit('src/cpu/dynarmic.rs','''        Cpu {
+            dynarmic_wrapper,
+            direct_memory_access_ptr,
+        }
+    }''','''        if dynarmic_wrapper.is_null() { return None; }
+        Some(Cpu {
+            dynarmic_wrapper,
+            direct_memory_access_ptr,
+        })
+    }''')
+edit('src/cpu.rs','''            #[cfg(feature = "cpu-dynarmic")]
+            "dynarmic" => Backend::Dynarmic(dynarmic::Cpu::new(_direct_memory_access)),''',
+     '''            #[cfg(all(feature = "cpu-dynarmic",feature = "cpu-interpreter",target_os = "ios"))]
+            "dynarmic" => {
+                let pages=_direct_memory_access.as_ref().map_or(0,|mem|mem.null_segment_size()/0x1000);
+                match dynarmic::Cpu::try_new(_direct_memory_access) {
+                    Some(cpu)=>Backend::Dynarmic(cpu),
+                    None=>{
+                        eprintln!("[LegacyHLE] JIT initialization failed; using interpreter");
+                        Backend::Interpreter(interpreter::Cpu::new(pages))
+                    }
+                }
+            },
+            #[cfg(all(feature = "cpu-dynarmic",not(all(feature = "cpu-interpreter",target_os = "ios"))))]
+            "dynarmic" => Backend::Dynarmic(dynarmic::Cpu::new(_direct_memory_access)),''')
+# Ship the applicable third-party license texts for the newly linked JIT.
+edit('tools/ios-ci/package_host.py','    resources=[]',
+     '''    if jit_backend:
+        vendor = root/'vendor/dynarmic'
+        licenses=[]
+        for path in sorted(vendor.rglob('*')):
+            if path.is_file() and path.name.upper().startswith(('LICENSE','COPYING','COPYRIGHT')) and path.stat().st_size<256*1024:
+                licenses.append(str(path.relative_to(vendor))+"\\n"+path.read_text(encoding='utf-8',errors='replace'))
+        assert licenses
+        (app/'DYNARMIC-LICENSES.txt').write_text("\\n\\n".join(licenses), encoding='utf-8')
+    resources=[]''')
+edit('tools/ios-ci/package_host.py',"        files = (executable.name, 'Info.plist', 'host-resources.zip', SETTINGS_PLIST, 'LICENSE.txt', 'NOTICE.txt', 'SOURCE.txt')",
+     """        files = (executable.name, 'Info.plist', 'host-resources.zip', SETTINGS_PLIST, 'LICENSE.txt', 'NOTICE.txt', 'SOURCE.txt')
+        if jit_backend: files += ('DYNARMIC-LICENSES.txt',)""")

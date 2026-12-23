@@ -211,3 +211,4 @@ p.write_text(s.replace(a,'''    fn transpose_d_register_words() {
     }
     #[test]
 '''+a))
+

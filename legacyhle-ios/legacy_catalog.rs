@@ -65,6 +65,30 @@ fn check_macho(data: &[u8]) -> Result<(),String> {
     }
     check_thin(data)
 }
+// Match the emulator's default family selection: phone for universal IPAs,
+// otherwise the only supported device class. Preserve the two landscape sides.
+fn guest_orientation(dict:&plist::Dictionary)->&'static str {
+    let family=dict.get("UIDeviceFamily").and_then(plist::Value::as_array);
+    let has_family=|n:u64,name:&str|family.is_some_and(|a|a.iter().any(|v|v.as_unsigned_integer()==Some(n)||v.as_string().is_some_and(|s|s==n.to_string()||s.eq_ignore_ascii_case(name))));
+    let ipad=has_family(2,"ipad") && !has_family(1,"iphone");
+    let value=(if ipad {dict.get("UISupportedInterfaceOrientations~ipad")} else {None})
+        .or_else(||dict.get("UISupportedInterfaceOrientations")).or_else(||dict.get("UIInterfaceOrientation"));
+    let names:Vec<&str>=match value {
+        Some(v)=>if let Some(a)=v.as_array(){a.iter().filter_map(plist::Value::as_string).collect()}
+            else if let Some(s)=v.as_string(){s.split(',').map(str::trim).collect()}else{vec![]},
+        None=>vec![],
+    };
+    if names.contains(&"UIInterfaceOrientationPortrait"){return "portrait";}
+    for name in names {
+        match name {
+            "UIInterfaceOrientationLandscapeLeft"=>return "landscape-left",
+            "UIInterfaceOrientationLandscapeRight"|"UIInterfaceOrientationLandscape"=>return "landscape-right",
+            "UIInterfaceOrientationPortraitUpsideDown"=>return "upside-down",
+            _=>{}
+        }
+    }
+    "auto"
+}
 pub fn inspect(path: &Path, verify: bool) -> Result<Game,String> {
     let file=File::open(path).map_err(|e|e.to_string())?;
     if file.metadata().map_err(|e|e.to_string())?.len()>MAX_IPA { return Err("IPA exceeds 2 GB limit".into()); }
@@ -102,11 +126,7 @@ pub fn inspect(path: &Path, verify: bool) -> Result<Game,String> {
     if !safe_component(&exe) {return Err("Invalid executable name".into());}
     let title=string(dict,"CFBundleDisplayName").or_else(||string(dict,"CFBundleName")).unwrap_or_else(||exe.clone());
     let version=string(dict,"CFBundleShortVersionString").or_else(||string(dict,"CFBundleVersion")).unwrap_or_default();
-    let orientations=dict.get("UISupportedInterfaceOrientations~ipad").or_else(||dict.get("UISupportedInterfaceOrientations")).and_then(plist::Value::as_array);
-    let portrait=orientations.is_some_and(|a|a.iter().any(|v|v.as_string()==Some("UIInterfaceOrientationPortrait")));
-    let landscape=orientations.is_some_and(|a|a.iter().any(|v|v.as_string().is_some_and(|s|s.contains("Landscape"))));
-    let old=string(dict,"UIInterfaceOrientation").unwrap_or_default();
-    let orientation=if !portrait && (landscape || old.contains("Landscape")) {"landscape"} else if portrait || old.contains("Portrait") {"portrait"} else {"auto"};
+    let orientation=guest_orientation(dict);
     if verify {
         let mut executable=Vec::new();
         let executable_index=legacy_archive::file_index(&layout,&exe)?;
@@ -179,6 +199,18 @@ mod tests {
         let mut x=Vec::new();
         for v in [0xfeedfaceu32,12,9,2,1,20,0,0x21,20,0,0,crypt] {x.extend(v.to_le_bytes());}
         x
+    }
+    #[test] fn hd_orientation_is_family_specific(){
+        let mut d=plist::Dictionary::new();
+        d.insert("UIDeviceFamily".into(),plist::Value::Array(vec![plist::Value::Integer(2u64.into())]));
+        d.insert("UISupportedInterfaceOrientations".into(),plist::Value::Array(vec!["UIInterfaceOrientationPortrait".into()]));
+        d.insert("UISupportedInterfaceOrientations~ipad".into(),plist::Value::Array(vec!["UIInterfaceOrientationLandscapeLeft".into(),"UIInterfaceOrientationLandscapeRight".into()]));
+        assert_eq!(guest_orientation(&d),"landscape-left");
+        d.insert("UIDeviceFamily".into(),plist::Value::Array(vec![plist::Value::Integer(1u64.into()),plist::Value::Integer(2u64.into())]));
+        assert_eq!(guest_orientation(&d),"portrait");
+        d.insert("UIDeviceFamily".into(),plist::Value::Array(vec![plist::Value::Integer(2u64.into())]));
+        d.insert("UISupportedInterfaceOrientations~ipad".into(),plist::Value::String("UIInterfaceOrientationLandscapeRight".into()));
+        assert_eq!(guest_orientation(&d),"landscape-right");
     }
     #[test] fn mach_validation(){
         assert!(check_macho(&thin(0)).is_ok());
