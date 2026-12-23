@@ -42,6 +42,11 @@ GMStickSample gm_stick_pro(GMStickFilter *state,double x,double y,GMStickConfig 
 GMPoint gm_drag_target(GMPoint center,GMPoint vector,double radius,GMRect limits);
 double gm_frame_dt(double elapsed,double nominal);
 GMPoint gm_camera_delta(GMPoint stick,double radius,double verticalScale,double dt);
+// Carry only a small, aligned amount of motion across contact warmup and
+// rollover. Never replay a stale turn, or move after the stick is neutral.
+typedef struct { GMPoint input, request, deferred; } GMCameraBudget;
+GMCameraBudget gm_camera_budget(GMPoint carry,GMPoint input);
+GMPoint gm_camera_carry(GMCameraBudget budget,GMPoint applied);
 // Plan a camera path in window coordinates. Each segment is a real straight drag.
 // A restart indicates End -> Began at start before delivering the next segment.
 #define GM_CAMERA_SEGMENTS 8

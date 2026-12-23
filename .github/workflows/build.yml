@@ -11,32 +11,43 @@ on:
 permissions:
   contents: read
 jobs:
-  iphoneos-arm64:
+  iphoneos-arm64-and-joystick-qa:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Host-side core tests
-        run: bash test.sh
+      - name: Host-side core and joystick stress tests
+        shell: bash
+        run: |
+          mkdir -p dist
+          bash test.sh | tee dist/core-tests.txt
       - name: Compile for iPhoneOS
         run: bash build.sh
-      - name: Upload compiled library
+      - name: Upload compiled library and host test evidence
         uses: actions/upload-artifact@v4
         with:
           name: GamepadMapper-arm64
           path: dist/
           if-no-files-found: error
-  simulator-mapping-runtime:
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Objective-C mapping integration with recording transport
+      - name: Native UIKit editor and production mapper recording transport
+        if: ${{ !cancelled() }}
         run: bash tests/test_runtime.sh
-      - name: Upload native editor screenshots and test report
+      - name: Upload native editor screenshots and recording test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: GamepadMapper-ui-validation
           path: dist-ui/
+          if-no-files-found: warn
+      - name: Real UIKit touch-reception test on the same booted simulator
+        if: ${{ !cancelled() }}
+        env:
+          GM_NATIVE_TOUCH: '1'
+        run: bash tests/test_runtime.sh
+      - name: Upload real UIKit touch-reception evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: GamepadMapper-native-touch-validation
+          path: dist-native/
           if-no-files-found: warn

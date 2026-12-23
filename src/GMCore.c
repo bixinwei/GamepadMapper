@@ -135,12 +135,19 @@ GMStickSample gm_stick_pro(GMStickFilter *state,double x,double y,GMStickConfig 
     GMPoint prior=state->vector;
     double diff=hypot(target.x-prior.x,target.y-prior.y), dot=target.x*prior.x+target.y*prior.y;
     double tau=gm_clamp(c.smoothingMs,0,45)/1000;
-    // Never smooth through center, a reversal, an intentional large flick, or endpoint saturation.
-    if (state->active && tau>0 && diff<.30 && dot>0 && m<.999 &&
-        hypot(target.x,target.y)>1e-7) {
+    // At the physical rim, retain full speed but smooth small angular noise.
+    // A fresh full-speed push, large flick, reversal or release stays immediate.
+    double targetLen=hypot(target.x,target.y), priorLen=hypot(prior.x,prior.y);
+    bool rim=targetLen>=.999 && priorLen>=.90;
+    if (state->active && tau>0 && diff<.30 && dot>0 && (m<.999||rim) &&
+        targetLen>1e-7) {
         tau*=1-gm_clamp(diff/.30,0,.85);
         double alpha=-expm1(-gm_clamp(dt,0,.05)/tau);
         target=(GMPoint){prior.x+(target.x-prior.x)*alpha,prior.y+(target.y-prior.y)*alpha};
+        if(rim) {
+            double blended=hypot(target.x,target.y);
+            if(blended>1e-7) { target.x*=targetLen/blended; target.y*=targetLen/blended; }
+        }
     }
     *state=(GMStickFilter){target,true};
     return (GMStickSample){target,true};
@@ -157,6 +164,30 @@ double gm_frame_dt(double elapsed,double nominal) {
 GMPoint gm_camera_delta(GMPoint stick,double radius,double verticalScale,double dt) {
     double scale=gm_clamp(radius,0,10000)*4*gm_clamp(dt,0,.05);
     return (GMPoint){stick.x*scale,stick.y*scale*gm_clamp(verticalScale,.4,2.0)};
+}
+GMCameraBudget gm_camera_budget(GMPoint carry,GMPoint input) {
+    GMCameraBudget b={0};
+    double speed=hypot(input.x,input.y), old=hypot(carry.x,carry.y);
+    if(!isfinite(speed)||speed<=1e-7) return b;
+    b.input=b.request=input;
+    GMPoint unit={input.x/speed,input.y/speed};
+    double projected=carry.x*unit.x+carry.y*unit.y;
+    // A sharp change of intent must never replay yesterday's camera direction.
+    if(!isfinite(old)||old<=1e-7||projected<old*.80) return b;
+    projected=gm_clamp(projected,0,3*speed);
+    double repay=fmin(projected,.25*speed);
+    b.request=(GMPoint){input.x+unit.x*repay,input.y+unit.y*repay};
+    b.deferred=(GMPoint){unit.x*(projected-repay),unit.y*(projected-repay)};
+    return b;
+}
+GMPoint gm_camera_carry(GMCameraBudget b,GMPoint applied) {
+    double speed=hypot(b.input.x,b.input.y);
+    if(!isfinite(speed)||speed<=1e-7) return (GMPoint){0,0};
+    GMPoint unit={b.input.x/speed,b.input.y/speed};
+    double missing=(b.request.x+b.deferred.x-applied.x)*unit.x+
+                   (b.request.y+b.deferred.y-applied.y)*unit.y;
+    missing=gm_clamp(missing,0,3*speed);
+    return (GMPoint){unit.x*missing,unit.y*missing};
 }
 GMPoint gm_camera_seed(GMPoint anchor,GMRect limits,GMPoint delta,bool longStroke) {
     anchor=gm_swipe_step(anchor,(GMPoint){0,0},limits).next;
