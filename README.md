@@ -88,3 +88,16 @@
 ## 1.2: coexist with H5GG touch repair
 - A repaired game UIWindow can also contain H5GG overlay views. Bypass all four current/previous/precise touch coordinate getters whenever the source or requested destination is inside an H5GG overlay. This covers legacy FloatMenu/FloatButton and explicitly tagged H5GG 8.4 button, menu, and modal views. Other game views in the same window still receive the configured repair.
 - Simulator tests exercise mixed view hierarchies, child views, window-relative queries, legacy root classes, and separate windows. Real iOS game behavior still needs device verification.
+
+
+## 1.3: LegacyHLE HD games
+- A LegacyHLE 1.0.11 guest window publishes its real aspect-fitted game viewport.
+  Button positions, stick radii, camera bounds and drag limits all use that exact
+  content area instead of the phone's full physical window.
+- Separate per-guest profiles prevent mappings for one imported game from
+  overwriting another. Existing native-app profiles remain unchanged. Old
+  LegacyHLE shared mappings are preserved; create/import a new guest mapping.
+- Skip LegacyHLE's HUD/keyboard window and avoid double applying the traditional
+  landscape touch repair when the emulator already performs a guest transform.
+- Geometry changes cancel active touches and require neutral controller state.
+  Games without the viewport protocol continue to use their standard window.

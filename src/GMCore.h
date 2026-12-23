@@ -5,6 +5,8 @@
 typedef struct { double x, y; } GMPoint;
 typedef struct { double minX, minY, maxX, maxY; } GMRect;
 typedef struct { GMPoint next, remaining; bool clipped; } GMSwipeStep;
+// Convert normalized content bounds to window coordinates; invalid geometry falls back.
+GMRect gm_viewport_rect(GMRect window, GMRect normalized);
 GMRect gm_camera_bounds(GMPoint anchor, GMRect window, double range);
 GMSwipeStep gm_swipe_step(GMPoint from, GMPoint delta, GMRect limits);
 double gm_clamp(double value, double lo, double hi);

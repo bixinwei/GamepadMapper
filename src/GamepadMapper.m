@@ -7,6 +7,8 @@
 #import "GMTouchEngine.h"
 #import "GMTouchRepair.h"
 #import <math.h>
+#import <objc/runtime.h>
+#import <stdlib.h>
 
 static NSArray<NSString *> *GMMarkersForButton(NSString *key) {
     static NSDictionary *groups; static dispatch_once_t once;
@@ -42,10 +44,27 @@ static GMTouchSide GMTouchSideForName(NSString *name) {
     return GM_TOUCH_OFF;
 }
 static CGPoint GMClampPoint(CGPoint p, CGRect bounds) { return CGPointMake(gm_clamp(p.x,CGRectGetMinX(bounds)+2,CGRectGetMaxX(bounds)-2),gm_clamp(p.y,CGRectGetMinY(bounds)+2,CGRectGetMaxY(bounds)-2)); }
-static NSString *GMProfilePath(void) {
+static NSValue *GMGuestViewport(UIWindow *w) {
+    id value=w?objc_getAssociatedObject(w,(const void *)sel_registerName("legacyhle.mapper.viewport.v1")):nil;
+    return [value isKindOfClass:NSValue.class]?value:nil;
+}
+static CGRect GMGameBounds(UIWindow *w) {
+    CGRect b=w.bounds; NSValue *value=GMGuestViewport(w);
+    if(!value)return b;
+    CGRect n=value.CGRectValue;
+    GMRect r=gm_viewport_rect((GMRect){CGRectGetMinX(b),CGRectGetMinY(b),CGRectGetMaxX(b),CGRectGetMaxY(b)},
+        (GMRect){CGRectGetMinX(n),CGRectGetMinY(n),CGRectGetMaxX(n),CGRectGetMaxY(n)});
+    return CGRectMake(r.minX,r.minY,r.maxX-r.minX,r.maxY-r.minY);
+}
+static NSString *GMProfileIdentifier(UIWindow *w) {
+    NSString *host=NSBundle.mainBundle.bundleIdentifier?:@"guest";
+    const char *idstr=GMGuestViewport(w)?getenv("LEGACYHLE_GUEST_ID"):NULL;
+    NSString *guest=idstr?[NSString stringWithUTF8String:idstr]:nil;
+    return guest.length?[host stringByAppendingFormat:@".guest.%@",guest]:host;
+}
+static NSString *GMProfilePath(NSString *identifier) {
     NSString *doc=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
     if (!doc.length) return nil;
-    NSString *identifier=NSBundle.mainBundle.bundleIdentifier ?: @"guest";
     NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_"];
     identifier=[[identifier componentsSeparatedByCharactersInSet:allowed.invertedSet] componentsJoinedByString:@"_"];
     NSString *dir=[doc stringByAppendingPathComponent:@"GamepadMapper"];
@@ -137,6 +156,8 @@ static NSString *GMProfilePath(void) {
 @property(nonatomic,strong) NSMutableDictionary *profile;
 @property(nonatomic,copy) NSString *orientation;
 @property(nonatomic,copy) NSString *profilePath;
+@property(nonatomic,copy) NSString *profileIdentifier;
+@property(nonatomic) CGRect lastGameRect;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSNumber *> *down;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,NSNumber *> *tapDeadlines;
 @property(nonatomic,copy) NSString *selectedKey;
@@ -190,6 +211,7 @@ static NSString *GMProfilePath(void) {
 @property(nonatomic) CGSize lastSize;
 @property(nonatomic,copy) NSString *note;
 - (void)install;
+- (void)loadProfilesFor:(UIWindow *)w;
 - (void)save;
 - (void)toggleEditor;
 - (void)toggleEnabled;
@@ -393,7 +415,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     _stickLive.frame=CGRectMake(8,215,panelW-16,12);
     _stickHelp.frame=CGRectMake(8,227,panelW-16,12);
     NSString *stick=self.settingsPage==1?@"LS":@"RS"; CGPoint cp=[self.mapper markerPointFor:stick];
-    CGRect gb=self.mapper.window.bounds; CGFloat shortSide=MIN(gb.size.width,gb.size.height);
+    CGRect gb=GMGameBounds(self.mapper.window); CGFloat shortSide=MIN(gb.size.width,gb.size.height);
     if (self.settingsPage==2 && [self.mapper.profile[@"swipeRight"] boolValue]) {
         CGPoint gp=[self.mapper pointFor:stick]; double range=shortSide*[self.mapper.profile[@"cameraRange"] doubleValue];
         GMRect lim=gm_camera_bounds((GMPoint){gp.x,gp.y},(GMRect){CGRectGetMinX(gb)+2,CGRectGetMinY(gb)+2,CGRectGetMaxX(gb)-2,CGRectGetMaxY(gb)-2},range);
@@ -475,12 +497,15 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
 @end
 
 @implementation GMMapper
-- (void)install {
-    self.touch=[GMTouchEngine new]; self.down=[NSMutableDictionary new]; self.tapDeadlines=[NSMutableDictionary new]; self.waitNeutral=YES; self.note=@"拖动定位 · 点击选择 · +键增加";
-    self.profilePath=GMProfilePath(); self.profiles=[NSMutableDictionary new];
+- (void)loadProfilesFor:(UIWindow *)w {
+    self.profileIdentifier=GMProfileIdentifier(w); self.profilePath=GMProfilePath(self.profileIdentifier); self.profiles=[NSMutableDictionary new];
     NSData *data=self.profilePath?[NSData dataWithContentsOfFile:self.profilePath]:nil;
     id stored=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
     if ([stored isKindOfClass:NSDictionary.class]) for (NSString *k in @[@"portrait",@"landscape"]) if (stored[k]) self.profiles[k]=GMParseProfile(stored[k]);
+}
+- (void)install {
+    self.touch=[GMTouchEngine new]; self.down=[NSMutableDictionary new]; self.tapDeadlines=[NSMutableDictionary new]; self.waitNeutral=YES; self.note=@"拖动定位 · 点击选择 · +键增加";
+    [self loadProfilesFor:nil];
     NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(onInactive:) name:UIApplicationWillResignActiveNotification object:nil];
     [nc addObserver:self selector:@selector(onActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -496,7 +521,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
     if (self.active) [self ensureTop];
-    NSLog(@"[GamepadMapper 1.2] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"[GamepadMapper 1.3] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
 - (void)onControllerChange:(NSNotification *)n {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -522,7 +547,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     if (!w || w==self.overlayWindow || [w isKindOfClass:GMOverlayWindow.class] || w.hidden || w.alpha<.01 || CGRectIsEmpty(w.bounds)) return NO;
     // Don't attach to system text/keyboard windows, which may become key temporarily.
     NSString *name=NSStringFromClass(w.class);
-    if ([name containsString:@"Keyboard"] || [name containsString:@"TextEffects"] || [name containsString:@"InputSet"]) return NO;
+    if ([name containsString:@"Keyboard"] || [name containsString:@"TextEffects"] || [name containsString:@"InputSet"] || [name isEqual:@"LegacyHUD"]) return NO;
     return w.bounds.size.width>=80 && w.bounds.size.height>=80;
 }
 - (NSArray<UIWindow *> *)candidateWindows {
@@ -559,6 +584,8 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
 }
 - (void)attachTo:(UIWindow *)w {
     [self clearInputs]; [self save]; [self detachOverlay]; self.window=w; self.lastSize=w.bounds.size;
+    if (![self.profileIdentifier isEqual:GMProfileIdentifier(w)]) [self loadProfilesFor:w];
+    self.lastGameRect=GMGameBounds(w);
     self.selectedKey=nil; self.orientation=GMOrientation(w); self.profile=self.profiles[self.orientation] ?: GMDefaults(); self.profiles[self.orientation]=self.profile;
     self.enabled=[self.profile[@"enabled"] boolValue] && !self.touch.failure;
     // Keep UI in the same scene as the game, but in its own window.
@@ -603,7 +630,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
     if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
     if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
-    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.2] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.3] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
 }
 - (void)ensureTop {
     if (!self.active || self.filePicker) return;
@@ -612,7 +639,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
         if (self.overlayWindow) { [self clearInputs]; [self detachOverlay]; self.window=nil; }
         return;
     }
-    if (w!=self.window || !self.overlayWindow || self.overlayWindow.windowScene!=w.windowScene || ![self.orientation isEqual:GMOrientation(w)]) {
+    if (w!=self.window || !self.overlayWindow || self.overlayWindow.windowScene!=w.windowScene || ![self.orientation isEqual:GMOrientation(w)] || ![self.profileIdentifier isEqual:GMProfileIdentifier(w)]) {
         [self attachTo:w]; return;
     }
     [self syncTouchRepair]; [self repairTopFor:w];
@@ -624,7 +651,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     NSError *e=nil; NSData *data=[NSJSONSerialization dataWithJSONObject:self.profiles options:NSJSONWritingPrettyPrinted error:&e];
     if (!data || ![data writeToFile:self.profilePath options:NSDataWritingAtomic error:&e]) { self.note=@"配置保存失败"; NSLog(@"[GamepadMapper] save: %@",e); }
 }
-- (CGPoint)pointFor:(NSString *)key { NSDictionary *b=self.profile[@"bindings"][key]; CGRect r=self.window.bounds; return GMClampPoint(CGPointMake(r.origin.x+[b[@"x"] doubleValue]*r.size.width,r.origin.y+[b[@"y"] doubleValue]*r.size.height),r); }
+- (CGPoint)pointFor:(NSString *)key { NSDictionary *b=self.profile[@"bindings"][key]; CGRect r=GMGameBounds(self.window); return GMClampPoint(CGPointMake(r.origin.x+[b[@"x"] doubleValue]*r.size.width,r.origin.y+[b[@"y"] doubleValue]*r.size.height),r); }
 - (CGPoint)markerPointFor:(NSString *)key {
     CGPoint gamePoint=[self pointFor:key];
     UIWindow *game=self.window; GMOverlayWindow *ow=self.overlayWindow;
@@ -635,7 +662,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
 - (BOOL)bindingOn:(NSString *)key { return [self.profile[@"bindings"][key][@"on"] boolValue]; }
 - (void)marker:(NSString *)key moved:(CGPoint)p {
     if (!self.overlay.editing) return;
-    CGRect r=self.window.bounds; if (CGRectIsEmpty(r) || !self.overlayWindow) return;
+    CGRect r=GMGameBounds(self.window); if (CGRectIsEmpty(r) || !self.overlayWindow) return;
     CGPoint overlayPoint=[self.overlay convertPoint:p toView:self.overlayWindow];
     p=[self.overlayWindow convertPoint:overlayPoint toWindow:self.window];
     NSMutableDictionary *b=self.profile[@"bindings"][key]; if (!b) return; self.selectedKey=key; b[@"x"]=@(gm_clamp((p.x-r.origin.x)/r.size.width,.02,.98)); b[@"y"]=@(gm_clamp((p.y-r.origin.y)/r.size.height,.02,.98)); b[@"on"]=@YES;
@@ -755,7 +782,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     NSString *side=GMLandscapeSide(self.window);
     BOOL changedSide=![side isEqual:self.lastLandscapeSide];
     self.lastLandscapeSide=side;
-    BOOL want=self.active && !self.filePicker && !self.overlay.editing && !self.overlay.testing && [self touchRepairSelected] && !self.touchRepairUnavailable;
+    BOOL want=!GMGuestViewport(self.window) && self.active && !self.filePicker && !self.overlay.editing && !self.overlay.testing && [self touchRepairSelected] && !self.touchRepairUnavailable;
     if (want!=self.touchRepairActive) {
         [self clearInputs];
         BOOL ok=GMSetTouchRepairWindow(want?self.window:nil);
@@ -765,6 +792,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     } else if (changedSide && self.overlay.editing) [self.overlay refresh];
 }
 - (void)toggleTouchRepair {
+    if(GMGuestViewport(self.window)){self.note=@"LegacyHLE 已自动转换触摸方向";[self.overlay refresh];return;}
     NSString *side=GMLandscapeSide(self.window);
     if ([side isEqual:@"off"]) return;
     [self clearInputs];
@@ -860,7 +888,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.2\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.3\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {
@@ -878,7 +906,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
 }
 - (UIWindow *)inputWindow { return self.overlay.testing?self.overlayWindow:self.window; }
 - (GMRect)stickLimits:(NSString *)key {
-    UIWindow *w=[self inputWindow]; CGRect r=w.bounds;
+    UIWindow *w=[self inputWindow]; CGRect r=self.overlay.testing?w.bounds:GMGameBounds(w);
     if(self.overlay.testing) {
         UIView *pad=[key isEqual:@"LS"]?self.overlay.testLS:self.overlay.testRS;
         r=[pad convertRect:pad.bounds toView:w]; r=CGRectInset(r,8,8);
@@ -892,7 +920,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
 }
 - (BOOL)stickEnabled:(NSString *)key { return self.overlay.testing || [self bindingOn:key]; }
 - (double)stickRadius:(NSString *)key {
-    CGRect r=[self inputWindow].bounds;
+    CGRect r=self.overlay.testing?[self inputWindow].bounds:GMGameBounds(self.window);
     double radius=MIN(r.size.width,r.size.height)*[self.profile[[key isEqual:@"LS"]?@"radius":@"rightRadius"] doubleValue];
     if(self.overlay.testing) {
         GMRect limits=[self stickLimits:key]; radius=MIN(radius,MIN(limits.maxX-limits.minX,limits.maxY-limits.minY)*.38);
@@ -901,7 +929,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
 }
 - (GMRect)cameraLimits:(CGPoint)center {
     GMRect limits=[self stickLimits:@"RS"];
-    CGRect r=[self inputWindow].bounds;
+    CGRect r=self.overlay.testing?[self inputWindow].bounds:GMGameBounds(self.window);
     double range=MIN(r.size.width,r.size.height)*[self.profile[@"cameraRange"] doubleValue];
     return gm_camera_bounds((GMPoint){center.x,center.y},limits,range);
 }
@@ -910,7 +938,7 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     if(!target||[w hitTest:seed withEvent:nil]!=target) return NO;
     if(self.overlay.testing) return YES;
     NSDictionary *bindings=self.profile[@"bindings"];
-    double clearance=MIN(w.bounds.size.width,w.bounds.size.height)*.055;
+    CGRect game=GMGameBounds(w); double clearance=MIN(game.size.width,game.size.height)*.055;
     for(NSString *key in bindings) if(![key isEqual:@"RS"]&&[self bindingOn:key]) {
         CGPoint p=[self pointFor:key];
         double needed=[key isEqual:@"LS"]?MAX(clearance,[self stickRadius:@"LS"]):clearance;
@@ -1060,10 +1088,14 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
     CFTimeInterval now=link.timestamp;
     double dt=gm_frame_dt(self.lastTick?now-self.lastTick:0,link.targetTimestamp-link.timestamp); self.lastTick=now;
     UIWindow *w=self.window;
-    if (![self isGameWindow:w] || !self.overlayWindow || self.overlayWindow.windowScene!=w.windowScene || ![self.orientation isEqual:GMOrientation(w)]) { [self ensureTop]; w=self.window; }
+    if (![self isGameWindow:w] || !self.overlayWindow || self.overlayWindow.windowScene!=w.windowScene || ![self.orientation isEqual:GMOrientation(w)] || ![self.profileIdentifier isEqual:GMProfileIdentifier(w)]) { [self ensureTop]; w=self.window; }
     if (!w || !self.overlayWindow) return;
     [self syncTouchRepair];
-    if (!CGSizeEqualToSize(w.bounds.size,self.lastSize)) { [self clearInputs]; self.lastSize=w.bounds.size; [self repairTopFor:w]; [self.overlay refresh]; }
+    CGRect gameRect=GMGameBounds(w);
+    if (!CGSizeEqualToSize(w.bounds.size,self.lastSize) || !CGRectEqualToRect(gameRect,self.lastGameRect)) {
+        [self clearInputs]; self.lastSize=w.bounds.size; self.lastGameRect=gameRect;
+        [self repairTopFor:w]; [self.overlay refresh];
+    }
     // Use controller notifications + a periodic recovery poll; do not overwrite a game's handlers.
     if(!self.controllerCheck || now-self.controllerCheck>.5) {
         self.controllerCheck=now;

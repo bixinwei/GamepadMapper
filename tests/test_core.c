@@ -3,6 +3,16 @@
 #include <math.h>
 #include <stdio.h>
 int main(void) {
+    // iPad HD viewport (4:3) inside a modern, wide landscape phone.
+    GMRect wide={0,0,960,440};
+    GMRect vp=gm_viewport_rect(wide,(GMRect){(960-440*4./3)/2/960,0,(960+440*4./3)/2/960,1});
+    assert(fabs((vp.maxX-vp.minX)-440*4./3)<1e-7 && fabs(vp.minX+vp.maxX-960)<1e-7);
+    GMRect tall=gm_viewport_rect((GMRect){10,20,450,980},(GMRect){0,.2,1,.8});
+    assert(fabs(tall.minY-212)<1e-7 && fabs(tall.maxY-788)<1e-7);
+    GMRect invalid=gm_viewport_rect(wide,(GMRect){0,0,0,1});
+    assert(invalid.minX==wide.minX && invalid.maxX==wide.maxX);
+    printf("PASS: letterboxed HD viewport, portrait viewport, invalid metadata fallback\n");
+
     // Start at the configured deadzone; release at 65% of it, without drift.
     GMStickSample sample=gm_stick_sample(.14,0,.15,1,false);
     assert(!sample.active);

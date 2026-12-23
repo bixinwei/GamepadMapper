@@ -4,6 +4,14 @@ double gm_clamp(double v, double lo, double hi) {
     if (!isfinite(v)) return lo;
     return fmax(lo, fmin(hi, v));
 }
+GMRect gm_viewport_rect(GMRect win, GMRect n) {
+    if (!isfinite(n.minX)||!isfinite(n.minY)||!isfinite(n.maxX)||!isfinite(n.maxY)
+        ||n.minX<0||n.minY<0||n.maxX>1.000001||n.maxY>1.000001
+        ||n.maxX-n.minX<0.1||n.maxY-n.minY<0.1) return win;
+    double w=win.maxX-win.minX,h=win.maxY-win.minY;
+    return (GMRect){win.minX+w*n.minX,win.minY+h*n.minY,
+        win.minX+w*fmin(1,n.maxX),win.minY+h*fmin(1,n.maxY)};
+}
 GMPoint gm_stick(double x, double y, double d, double sensitivity) {
     if (!isfinite(x) || !isfinite(y)) return (GMPoint){0,0};
     d = gm_clamp(d, 0.0, 0.95);
