@@ -25,6 +25,12 @@ jobs:
           test "$(git -C upstream rev-parse HEAD)" = 53ee7655269ae29628beaff779d50a2c75f2a8e6
           python3 legacyhle-ios/patch_upstream.py upstream
           cd upstream
+          # Upstream includes Dynarmic license/README placeholders, not a buildable checkout.
+          # Preserve the original placeholder in runner scratch before downloading the pinned source.
+          if [ -e vendor/dynarmic ]; then
+            test ! -f vendor/dynarmic/CMakeLists.txt
+            mv vendor/dynarmic "$RUNNER_TEMP/dynarmic-upstream-stub"
+          fi
           python3 tools/ios-ci/fetch-public.py
           cd ..
           python3 legacyhle-ios/patch_dynarmic.py upstream
