@@ -15,7 +15,7 @@ static BOOL sameJSON(id a,id b) {
 int main(void) {
     @autoreleasepool {
         NSDictionary *legacy=@{@"enabled":@YES,@"deadzone":@.18,@"sensitivity":@1.3,@"radius":@.13,
-            @"outer":@.91,@"smoothing":@14,@"fireKey":@"RT",@"recoilOn":@YES,@"recoilStrength":@.25,
+            @"outer":@.91,@"smoothing":@14,@"cameraRange":@.3,@"fireKey":@"RT",@"recoilOn":@YES,@"recoilStrength":@.25,
             @"bindings":@{@"LS":@{@"x":@.22,@"y":@.72,@"on":@YES},@"RS":@{@"x":@.78,@"y":@.42,@"on":@YES},
                 @"A2":@{@"x":@.84,@"y":@.72,@"mode":@"hold",@"on":@YES},
                 @"X8":@{@"x":@.37,@"y":@.52,@"mode":@"fast",@"on":@YES},@"bad":@{@"x":@.2}}};
@@ -23,6 +23,7 @@ int main(void) {
         assert([p[@"enabled"] boolValue]&&[p[@"bindings"][@"LS"][@"on"] boolValue]);
         assert([p[@"rightRadius"] isEqual:@.13]&&[p[@"rightSensitivity"] isEqual:@1.3]);
         assert([p[@"rightOuter"] isEqual:@.91]&&[p[@"rightSmoothing"] isEqual:@14]);
+        assert(!p[@"cameraRange"]);
         assert([p[@"bindings"][@"A2"][@"mode"] isEqual:@"hold"]&&[p[@"bindings"][@"X8"][@"mode"] isEqual:@"fast"]);
         assert(!p[@"bindings"][@"bad"]&&!p[@"recoilOn"]&&!p[@"fireKey"]&&!p[@"recoilStrength"]);
         assert([p[@"leftWarm"] boolValue]&&![p[@"rightLong"] boolValue]);

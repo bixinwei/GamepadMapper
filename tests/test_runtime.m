@@ -181,8 +181,10 @@ static void testEditorSize(CGSize size, UIEdgeInsets insets, NSString *name) {
     GMAssertTest(!editor.inspector.hidden&&CGRectContainsRect(UIEdgeInsetsInsetRect(bounds,insets),editor.inspector.frame),@"right stick inspector outside safe area");
     [editor.rightModeButtons[0] sendActionsForControlEvents:UIControlEventTouchUpInside];
     GMAssertTest(![m.profile[@"swipeRight"] boolValue],@"explicit right stick mode failed");
+    GMAssertTest(!editor.rangePreview.hidden,@"fixed right stick should show its radius");
     [editor.rightModeButtons[1] sendActionsForControlEvents:UIControlEventTouchUpInside];
     GMAssertTest([m.profile[@"swipeRight"] boolValue],@"explicit swipe mode failed");
+    GMAssertTest(editor.rangePreview.hidden,@"swipe camera should only show its anchor");
     editor.advancedSliders[@"rightSensitivity"].value=1.4;
     [editor.advancedSliders[@"rightSensitivity"] sendActionsForControlEvents:UIControlEventValueChanged];
     GMAssertTest(fabs([m.profile[@"rightSensitivity"] doubleValue]-1.4)<.01,@"adjusting contextual sensitivity failed");

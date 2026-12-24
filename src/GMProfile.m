@@ -23,7 +23,7 @@ NSMutableDictionary *GMDefaults(void) {
     NSMutableDictionary *map=[NSMutableDictionary new];
     for (NSUInteger i=0;i<keys.count;i++) map[keys[i]]=[@{@"x":@(xy[i][0]),@"y":@(xy[i][1]),@"on":@([keys[i] isEqualToString:@"A"]),@"mode":GMDefaultMode(keys[i])} mutableCopy];
     return [@{@"bindings":map,@"enabled":@NO,@"deadzone":@.12,@"sensitivity":@1.0,@"radius":@.115,
-        @"cameraRange":@.55,@"rightDeadzone":@.12,@"rightSensitivity":@1.0,@"rightRadius":@.115,
+        @"rightDeadzone":@.12,@"rightSensitivity":@1.0,@"rightRadius":@.115,
         @"leftPower":@1.0,@"rightPower":@1.6,@"rightVertical":@1.0,@"outer":@.95,@"rightOuter":@.95,
         @"smoothing":@8.0,@"rightSmoothing":@10.0,@"leftMin":@.08,@"rightMin":@0,
         @"leftWarm":@YES,@"rightWarm":@YES,@"rightLong":@NO,@"rightPaced":@NO,
@@ -39,7 +39,6 @@ NSMutableDictionary *GMParseProfile(id raw) {
     if ([r[@"deadzone"] isKindOfClass:NSNumber.class]) p[@"deadzone"]=@(gm_clamp([r[@"deadzone"] doubleValue],.03,.5));
     if ([r[@"sensitivity"] isKindOfClass:NSNumber.class]) p[@"sensitivity"]=@(gm_clamp([r[@"sensitivity"] doubleValue],.3,2.5));
     if ([r[@"radius"] isKindOfClass:NSNumber.class]) p[@"radius"]=@(gm_clamp([r[@"radius"] doubleValue],.04,.25));
-    if ([r[@"cameraRange"] isKindOfClass:NSNumber.class]) p[@"cameraRange"]=@(gm_clamp([r[@"cameraRange"] doubleValue],.15,.90));
     // Migrate legacy shared settings without changing the user's existing sensitivities.
     p[@"rightDeadzone"]=p[@"deadzone"]; p[@"rightSensitivity"]=p[@"sensitivity"]; p[@"rightRadius"]=p[@"radius"];
     NSDictionary *ranges=@{@"rightDeadzone":@[@.03,@.5],@"rightSensitivity":@[@.3,@2.5],@"rightRadius":@[@.04,@.25],@"leftPower":@[@.5,@3],@"rightPower":@[@.5,@3],@"rightVertical":@[@.4,@2],@"outer":@[@.8,@1],@"smoothing":@[@0,@45],@"leftMin":@[@0,@.5],@"rightMin":@[@0,@.5],@"leftCenterX":@[@-.25,@.25],@"leftCenterY":@[@-.25,@.25],@"rightCenterX":@[@-.25,@.25],@"rightCenterY":@[@-.25,@.25]};
