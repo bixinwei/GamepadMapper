@@ -2,6 +2,7 @@
 """Apply the LegacyHLE launcher to exactly DeadSpaceLegacy-iOS b114."""
 from pathlib import Path
 import shutil, sys
+import patch_sticks
 root=Path(sys.argv[1]).resolve()
 here=Path(__file__).resolve().parent
 def edit(path,a,b):
@@ -9,6 +10,7 @@ def edit(path,a,b):
     s=p.read_text()
     assert s.count(a)==1,(path,a,s.count(a))
     p.write_text(s.replace(a,b,1))
+patch_sticks.apply(root, edit)
 for filename in ['legacy_audio.rs','legacy_archive.rs','legacy_catalog.rs','legacy_launcher.rs','legacy_ui.m','legacy_surface_geometry.h']:
     shutil.copy2(here/filename,root/'src'/filename)
 edit('src/lib.rs','#[cfg(target_os = "ios")]\nmod ios_landing;',
@@ -97,7 +99,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.11'").replace("BUILD='114'","BUILD='12'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.12'").replace("BUILD='114'","BUILD='13'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -113,7 +115,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.11','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. JIT requires prior host authorization; interpreter works without it.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.12','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. JIT requires prior host authorization; interpreter works without it.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 

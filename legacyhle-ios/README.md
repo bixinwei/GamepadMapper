@@ -1,4 +1,8 @@
-# LegacyHLE 1.0.11
+# LegacyHLE 1.0.12
+
+## 1.0.12 controller input
+- Left stick movement uses a radial deadzone and a gradual response curve for small movements.
+- Right stick camera gestures preserve the remaining movement when a touch reaches the edge and reanchors.
 Independent iOS 32-bit high-level emulator using the exact DeadSpaceLegacy-iOS
 tag `0.92.6R8.6-IAP-b114` / commit
 `53ee7655269ae29628beaff779d50a2c75f2a8e6`. The core, graphics, audio and

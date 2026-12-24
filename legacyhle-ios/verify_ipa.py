@@ -13,7 +13,7 @@ with zipfile.ZipFile(p) as z:
  assert struct.unpack_from('<III',exe)==(0xfeedfacf,0x100000c,0) or struct.unpack_from('<II',exe)==(0xfeedfacf,0x100000c)
  assert b'LegacyHLE' in exe and b'legacy_ui_set' in exe
  assert b'No 32-bit ARM slice' in exe
- assert info['CFBundleShortVersionString']=='1.0.11' and info['CFBundleVersion']=='12'
+ assert info['CFBundleShortVersionString']=='1.0.12' and info['CFBundleVersion']=='13'
  assert b'https://api.github.com/repos/bixinwei/GamepadMapper/issues' not in exe
  assert b'legacy_close_attach' in exe
  assert b'legacy_request_stop' in exe
