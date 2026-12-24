@@ -23,7 +23,7 @@ int main(void) {
         assert([p[@"enabled"] boolValue]&&[p[@"bindings"][@"LS"][@"on"] boolValue]);
         assert([p[@"rightRadius"] isEqual:@.13]&&[p[@"rightSensitivity"] isEqual:@1.3]);
         assert([p[@"rightOuter"] isEqual:@.91]&&[p[@"rightSmoothing"] isEqual:@14]);
-        assert(!p[@"cameraRange"]);
+        assert([p[@"cameraRange"] isEqual:@.3]&&!GMDefaults()[@"cameraRange"]);
         assert([p[@"bindings"][@"A2"][@"mode"] isEqual:@"hold"]&&[p[@"bindings"][@"X8"][@"mode"] isEqual:@"fast"]);
         assert(!p[@"bindings"][@"bad"]&&!p[@"recoilOn"]&&!p[@"fireKey"]&&!p[@"recoilStrength"]);
         assert([p[@"leftWarm"] boolValue]&&![p[@"rightLong"] boolValue]);

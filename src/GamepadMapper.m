@@ -1034,8 +1034,9 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
 - (GMRect)cameraLimits:(CGPoint)center {
     GMRect limits=[self stickLimits:@"RS"];
     CGRect r=self.overlay.testing?[self inputWindow].bounds:GMGameBounds(self.window);
-    // The mapper handles rollover within the visible game area automatically.
-    double range=MIN(r.size.width,r.size.height)*.55;
+    // Default to the visible game area and honor explicit profile overrides.
+    double fraction=[(self.profile[@"cameraRange"] ?: @.55) doubleValue];
+    double range=MIN(r.size.width,r.size.height)*fraction;
     return gm_camera_bounds((GMPoint){center.x,center.y},limits,range);
 }
 - (BOOL)longSeedSafe:(CGPoint)seed center:(CGPoint)center window:(UIWindow *)w {
