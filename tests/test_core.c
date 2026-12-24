@@ -159,8 +159,11 @@ int main(void) {
     l=gm_stick_pro(&a,.121,0,lc,1./120); assert(l.active&&l.vector.x>=.08);
     for(int i=0;i<600;i++) {
         l=gm_stick_pro(&a,i%2?.115:.125,0,lc,1./120);
-        assert(l.active&&l.vector.x>=.08);
+        assert(l.active&&l.vector.x>0);
+        if(i%2) assert(l.vector.x<.08);
     }
+    for(int i=0;i<12;i++) l=gm_stick_pro(&a,.085,0,lc,1./120);
+    assert(l.active&&l.vector.x>0&&l.vector.x<.01);
     l=gm_stick_pro(&a,0,0,lc,1./120); assert(!l.active&&l.vector.x==0);
     q=gm_stick_pro(&b,.121,0,rc,1./120); assert(q.active&&q.vector.x<.001);
     q=gm_stick_pro(&b,.110,0,rc,1./120); assert(q.active&&!gm_stick_active(q.vector));

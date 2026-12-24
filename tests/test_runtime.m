@@ -332,6 +332,9 @@ static NSString *test(UIWindow *w) {
     e=[GMRecordingEngine new];e.paced=YES;m.touch=e;m.profile[@"rightPaced"]=@YES;m.profile[@"rightWarm"]=@YES;
     for(int i=0;i<2400;i++)step(m,e,left,right,1./120);
     GMAssertTest(m.rightPacedRollovers>2&&[e has:@"LS"],@"paced continuous camera failed");
+    step(m,e,left,(GMStickSample){{0,0},true},1./120);
+    GMAssertTest(![e has:@"RS"]&&[e has:@"LS"]&&hypot(m.rightCarry.x,m.rightCarry.y)==0,
+        @"camera deadzone left a touch or stale displacement");
     step(m,e,neutral,neutral,1./120);GMAssertTest(!e.activeCount,@"paced release leaked a touch");
     NSString *matrix=testJoystickMatrix();
     return [@"PASS: native editor layout and control interactions, 12 UIKit screenshots (test canvas); H5GG overlay isolation; iOS simulator GMMapper with recording transport: three simultaneous contacts, delayed start, 60s sustained camera and independent LS/RT, transient LS retry, neutral/cancel, 20s paced rollover ordering\n" stringByAppendingString:matrix];

@@ -611,7 +611,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
     if (self.active) [self ensureTop];
-    NSLog(@"[GamepadMapper 1.5] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"[GamepadMapper 1.6] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
 - (void)onControllerChange:(NSNotification *)n {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -720,7 +720,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
     if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
     if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
-    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.5] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.6] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
 }
 - (void)ensureTop {
     if (!self.active || self.filePicker) return;
@@ -985,7 +985,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.5\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nRight requested motion: %.3f pt\nRight accepted motion: %.3f pt\nRight no-progress frames (excluding warmup): %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,self.rightRequestedDistance,self.rightDeliveredDistance,(unsigned long)self.rightNoProgressFrames,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.6\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nRight requested motion: %.3f pt\nRight accepted motion: %.3f pt\nRight no-progress frames (excluding warmup): %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,self.rightRequestedDistance,self.rightDeliveredDistance,(unsigned long)self.rightNoProgressFrames,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {
@@ -1047,12 +1047,13 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     BOOL left=[key isEqual:@"LS"];
     if([self.touch has:key]) return YES;
     CGPoint center=[self stickCenter:key]; UIWindow *w=[self inputWindow];
-    if(!left && self.rightPacePending && [self.profile[@"swipeRight"] boolValue]) {
+    if(!left && [self.profile[@"swipeRight"] boolValue]) {
         GMRect limits=[self cameraLimits:center];
         GMPoint d={sample.vector.x,sample.vector.y*[self.profile[@"rightVertical"] doubleValue]};
         GMPoint anchor={center.x,center.y};
         GMSwipeStep probe=gm_swipe_step(anchor,d,limits);
-        if([self.profile[@"rightLong"] boolValue] || hypot(probe.next.x-anchor.x,probe.next.y-anchor.y)<1e-7) {
+        if((self.rightPacePending && [self.profile[@"rightLong"] boolValue]) ||
+            hypot(probe.next.x-anchor.x,probe.next.y-anchor.y)<1e-7) {
             GMPoint seed=gm_camera_seed(anchor,limits,d,true);
             CGPoint candidate=CGPointMake(seed.x,seed.y);
             if([self longSeedSafe:candidate center:center window:w]) center=candidate;
@@ -1152,6 +1153,9 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
 - (void)updateSticksLeft:(GMStickSample)ls right:(GMStickSample)rs dt:(double)dt now:(CFTimeInterval)now {
     BOOL left=[self stickEnabled:@"LS"]&&ls.active, right=[self stickEnabled:@"RS"]&&rs.active;
     BOOL swipe=[self.profile[@"swipeRight"] boolValue];
+    // Hysteresis keeps a fixed stick engaged in the neutral band. A swipe
+    // needs no held finger there, which also discards any old rollover motion.
+    if(swipe && hypot(rs.vector.x,rs.vector.y)<=1e-7) right=NO;
     if(!left && [self.touch has:@"LS"]) { [self.touch end:@"LS"]; self.leftEnds++; self.leftLastMove=0; }
     if(!right) { [self.touch end:@"RS"]; self.rightPacePending=NO; self.rightLastMove=0; }
     if(!right||!swipe) self.rightCarry=(GMPoint){0};

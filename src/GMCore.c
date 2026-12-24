@@ -126,7 +126,13 @@ GMStickSample gm_stick_pro(GMStickFilter *state,double x,double y,GMStickConfig 
     double m=pow(gm_clamp((r-inner)/(outer-inner),0,1),gm_clamp(c.power,.5,3));
     m=gm_clamp(m*gm_clamp(c.sensitivity,.3,2.5),0,1);
     double floor=gm_clamp(c.minimum,0,.5);
-    if(floor>0) m=floor+(1-floor)*m;
+    if(floor>0) {
+        // Fade the minimum travel to zero as the already-active stick
+        // approaches its release threshold. Start still clears the game deadzone.
+        double release=inner*.70;
+        double retained=inner>0 ? gm_clamp((r-release)/(inner-release),0,1) : 1;
+        m=floor*retained+(1-floor)*m;
+    }
     GMPoint target={raw.x/r*m*(c.invertX?-1:1),-raw.y/r*m*(c.invertY?-1:1)};
     // Elliptical sensitivity, still clipped to a unit circle for virtual joystick mode.
     target.y*=gm_clamp(c.vertical,.4,2);
