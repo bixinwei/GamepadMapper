@@ -13,16 +13,16 @@ with zipfile.ZipFile(p) as z:
  assert struct.unpack_from('<III',exe)==(0xfeedfacf,0x100000c,0) or struct.unpack_from('<II',exe)==(0xfeedfacf,0x100000c)
  assert b'LegacyHLE' in exe and b'legacy_ui_set' in exe
  assert b'No 32-bit ARM slice' in exe
- assert info['CFBundleShortVersionString']=='1.0.12' and info['CFBundleVersion']=='13'
+ assert info['CFBundleShortVersionString']=='1.0.13' and info['CFBundleVersion']=='14'
  assert b'https://api.github.com/repos/bixinwei/GamepadMapper/issues' not in exe
  assert b'legacy_close_attach' in exe
  assert b'legacy_request_stop' in exe
- assert b'legacy_jit_available' in exe
+ assert b'legacy_ui_delete' in exe and b'legacy_jit_available' not in exe
  assert b'legacyhle.mapper.viewport.v1' in exe
- assert b'[LegacyHLE] selected CPU backend:' in exe
+ assert b'LEGACYHLE_FOLLOW_LANDSCAPE' in exe
  assert b'[LegacyHLE] audio rate resolved' in exe
 manifest=json.loads((base/'device-manifest.json').read_text())
-assert manifest['cpu_features']==['cpu-interpreter','cpu-dynarmic'] and manifest['jit'] is True and manifest['game_ipa_bundled'] is False
+assert manifest['cpu_features']==['cpu-interpreter'] and manifest['jit'] is False and manifest['game_ipa_bundled'] is False
 assert hashlib.sha256(p.read_bytes()).hexdigest()==manifest['sha256']
-print('PASS: valid unsigned universal arm64 IPA, dual ARM32 backends, independent native catalog, no game IPA, sha256',manifest['sha256'])
+print('PASS: valid unsigned universal arm64 IPA, ARM32 interpreter, independent native catalog, no game IPA, sha256',manifest['sha256'])
 

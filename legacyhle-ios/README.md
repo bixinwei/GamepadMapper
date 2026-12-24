@@ -1,13 +1,10 @@
-# LegacyHLE 1.0.12
+# LegacyHLE 1.0.13
 
-## 1.0.12 controller input
-- Left stick movement uses a radial deadzone and a gradual response curve for small movements.
-- Right stick camera gestures preserve the remaining movement when a touch reaches the edge and reanchors.
 Independent iOS 32-bit high-level emulator using the exact DeadSpaceLegacy-iOS
 tag `0.92.6R8.6-IAP-b114` / commit
 `53ee7655269ae29628beaff779d50a2c75f2a8e6`. The core, graphics, audio and
 framework implementation are from that project (HyperHLE / touchHLE). The
-runtime uses the upstream ARM interpreter or optional Dynarmic JIT, not
+runtime uses the upstream ARM interpreter, not
 iDared32bit or the Dead Space-only AOT. No game binary or game IPA is bundled. This is an
 independent derivative, not affiliated with the upstream teams.
 The patch and new code are MPL-2.0. Original author and license notices remain.
@@ -21,9 +18,13 @@ This is a first universal build, with real-device compatibility unverified.
 ## Build
 The GitHub Actions job checks out the pinned source, applies patch_upstream.py,
 fetches the original pinned dependencies and uses the upstream macOS build
-script with device-host, universal and both CPU backends. No JIT permission
-or guest game is needed to compile. Requires signing / sideloading (or import into an appropriately configured
-LiveContainer). This is not an App Store build.
+script with device-host, universal and the interpreter.
+Requires sideloading. This is not an App Store build.
+
+## 1.0.13
+- In Auto orientation, the running landscape game follows either landscape side of the phone. Choose Left or Right to lock a side.
+- Swipe left on a game and tap Delete to remove its IPA from the library. Saves are stored separately.
+- The IPA includes only the interpreter. GamepadMapper stick tuning is maintained in GamepadMapper.
 
 ## 1.0.1 diagnostics and compatibility
 - ZIP symbolic links inside the app bundle resolve as bounded virtual aliases, not host file links. Malformed, missing or external targets are skipped with diagnostics.
@@ -46,22 +47,7 @@ For the HD Kart package, Auto selects 1920x1280, Standard selects 960x640 and Co
 
 
 
-## 1.0.11: optional JIT and HD input geometry
-- The device IPA builds both ARM interpreter and Dynarmic. CPU Auto uses JIT
-  only when the existing host debugger authorization and full-size executable
-  memory transition probe pass. Interpreter never requires JIT. Selecting JIT
-  explicitly reports an unavailable grant instead of starting without permission.
-- No added signing entitlements, debugger attachment or permission bypass.
-  If JIT initialization itself fails, the guest starts with the interpreter.
-  Runtime JIT correctness and newer iOS-specific debugger protocols still need
-  on-device verification.
-- Device family is selected first; use iPad-specific orientation keys only for
-  the emulated iPad. Manual left/right interface orientation is available.
-- For the existing UIKit surface presenter, use both landscape directions and
-  invert the matching image rotation for touch. The same fitted visible image
-  rectangle is published to GamepadMapper 1.3 using a window associated object.
-- Existing 1.0.10 game switch, Unity/HD graphics and storage patches retained.
-- JIT dependency is pinned to KlugKlugTG/dynarmic dbbbd5afffe34672df237bb23db2da49f4ec440c.
-  The spinlock and block range compatibility patches are based on the public
-  HyperHLE-Reborn iOS changes (54c6b5d2707b41ec06de89940321a02316939ab8);
-  no special debugger-server instructions or writable executable alias path.
+## 1.0.11 HD input geometry
+- Initial orientation uses the emulated device family.
+- The UIKit presenter fits the image and inverts the same geometry for touch.
+- GamepadMapper receives the visible game rectangle through the host window.

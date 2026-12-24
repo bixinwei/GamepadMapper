@@ -5,9 +5,6 @@
 #include "SDL.h"
 #include <stdbool.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <unistd.h>
-#include <dlfcn.h>
 #include "legacy_surface_geometry.h"
 extern UIWindow *touchhle_ios_window(SDL_Window *);
 
@@ -200,9 +197,9 @@ void legacy_surface(const unsigned char *pixels, unsigned w, unsigned h) {
 @property(nonatomic,retain) UIButton *refreshButton;
 @property(nonatomic,retain) NSArray *games;
 @property(nonatomic,retain) UISegmentedControl *mode;
-@property(nonatomic,retain) UISegmentedControl *cpu;
 @property(nonatomic,retain) UISegmentedControl *rotation;
 @property(nonatomic,copy) NSString *picked;
+@property(nonatomic,copy) NSString *deleteName;
 @property(nonatomic) NSInteger selected;
 @property(nonatomic) BOOL refresh, busy;
 @end
@@ -215,7 +212,7 @@ void legacy_surface(const unsigned char *pixels, unsigned w, unsigned h) {
     UILabel *title=[[[UILabel alloc]init]autorelease];
     title.text=@"LegacyHLE";title.font=[UIFont systemFontOfSize:28 weight:UIFontWeightBold];title.textColor=UIColor.whiteColor;
     UILabel *subtitle=[[[UILabel alloc]init]autorelease];
-    subtitle.text=@"32 位 iOS 游戏库 · JIT / 解释器";subtitle.font=[UIFont systemFontOfSize:14];subtitle.textColor=UIColor.secondaryLabelColor;
+    subtitle.text=@"32 位 iOS 游戏库";subtitle.font=[UIFont systemFontOfSize:14];subtitle.textColor=UIColor.secondaryLabelColor;
     UIButton *import=[UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *primary=[UIButtonConfiguration filledButtonConfiguration];
     primary.title=@"导入 IPA";primary.image=[UIImage systemImageNamed:@"square.and.arrow.down"];primary.imagePadding=8;primary.cornerStyle=UIButtonConfigurationCornerStyleMedium;
@@ -228,14 +225,12 @@ void legacy_surface(const unsigned char *pixels, unsigned w, unsigned h) {
     [toolbar.heightAnchor constraintEqualToConstant:44].active=YES;
     UISegmentedControl *mode=[[[UISegmentedControl alloc]initWithItems:@[@"自动",@"标准",@"兼容"]]autorelease];
     mode.selectedSegmentIndex=0;self.mode=mode;
-    UISegmentedControl *cpu=[[[UISegmentedControl alloc]initWithItems:@[@"CPU 自动",@"解释器",@"JIT"]]autorelease];
-    cpu.selectedSegmentIndex=0;self.cpu=cpu;
     UISegmentedControl *rotation=[[[UISegmentedControl alloc]initWithItems:@[@"方向自动",@"左横屏",@"右横屏"]]autorelease];
     rotation.selectedSegmentIndex=0;self.rotation=rotation;
     UILabel *status=[[[UILabel alloc]init]autorelease];status.font=[UIFont systemFontOfSize:13];status.textColor=UIColor.secondaryLabelColor;status.numberOfLines=2;self.status=status;
     [status setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     UITableView *table=[[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStylePlain]autorelease];table.delegate=self;table.dataSource=self;table.rowHeight=64;table.backgroundColor=[UIColor colorWithRed:.09 green:.12 blue:.17 alpha:1];table.layer.cornerRadius=12;table.clipsToBounds=YES;self.table=table;
-    UIStackView *stack=[[[UIStackView alloc]initWithArrangedSubviews:@[title,subtitle,toolbar,mode,cpu,rotation,status,table]]autorelease];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=12;stack.translatesAutoresizingMaskIntoConstraints=NO;
+    UIStackView *stack=[[[UIStackView alloc]initWithArrangedSubviews:@[title,subtitle,toolbar,mode,rotation,status,table]]autorelease];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=12;stack.translatesAutoresizingMaskIntoConstraints=NO;
     [self addSubview:stack];UILayoutGuide *safe=self.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:18],
@@ -245,7 +240,7 @@ void legacy_surface(const unsigned char *pixels, unsigned w, unsigned h) {
     ]];
     return self;
 }
-- (void)dealloc {[_mode release];[_cpu release];[_rotation release];[_table release];[_status release];[_importButton release];[_refreshButton release];[_games release];[_picked release];[super dealloc];}
+- (void)dealloc {[_mode release];[_rotation release];[_table release];[_status release];[_importButton release];[_refreshButton release];[_games release];[_picked release];[_deleteName release];[super dealloc];}
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {return self.games.count;}
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     static NSString *ident=@"game";
@@ -264,6 +259,21 @@ void legacy_surface(const unsigned char *pixels, unsigned w, unsigned h) {
     [table deselectRowAtIndexPath:indexPath animated:YES];
     if(self.busy || indexPath.row>=self.games.count || ![self.games[indexPath.row][@"valid"] boolValue])return;
     self.selected=indexPath.row;
+}
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)table trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if(self.busy || indexPath.row>=self.games.count)return nil;
+    NSString *name=self.games[indexPath.row][@"filename"];
+    if(!name.length)return nil;
+    UIContextualAction *action=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
+        title:@"删除" handler:^(UIContextualAction *item, UIView *source, void (^done)(BOOL)) {
+        if(self.busy || self.deleteName){done(NO);return;}
+        self.deleteName=name;
+        self.selected=-1;
+        done(YES);
+    }];
+    UISwipeActionsConfiguration *configuration=[UISwipeActionsConfiguration configurationWithActions:@[action]];
+    configuration.performsFirstActionWithFullSwipe=NO;
+    return configuration;
 }
 - (void)reloadGames { if(!self.busy)self.refresh=YES; }
 - (void)chooseGame {
@@ -301,8 +311,8 @@ bool legacy_ui_set(SDL_Window *sdl,const char *json,const char *status,bool busy
         view.busy=busy;view.importButton.enabled=!busy;view.refreshButton.enabled=!busy;
         view.table.userInteractionEnabled=!busy;
         NSString *notice=[NSString stringWithUTF8String:status];
-        view.status.text=notice.length?notice:(view.games.count?@"点击游戏启动  ·  文件共享：Games 文件夹":@"暂无游戏。点击“导入 IPA”或将文件放入 Games 文件夹。");
-        view.mode.enabled=!busy;view.cpu.enabled=!busy;view.rotation.enabled=!busy;
+        view.status.text=notice.length?notice:(view.games.count?@"点击启动 · 左滑删除":@"暂无游戏。点击“导入 IPA”或将文件放入 Games 文件夹。");
+        view.mode.enabled=!busy;view.rotation.enabled=!busy;
         [view.table reloadData];return true;
     }
 }
@@ -317,19 +327,15 @@ int32_t legacy_ui_play(SDL_Window *sdl) {
     LegacyLibrary *v=legacyOverlay(sdl);if(!v)return -1;
     int32_t selected=(int32_t)v.selected;v.selected=-1;return selected;
 }
-int32_t legacy_ui_cpu(SDL_Window *sdl) {return (int32_t)legacyOverlay(sdl).cpu.selectedSegmentIndex;}
 int32_t legacy_ui_orientation(SDL_Window *sdl) {return (int32_t)legacyOverlay(sdl).rotation.selectedSegmentIndex;}
-bool legacy_jit_available(void) {
-    // Check existing debugger authorization only; do not request or alter it.
-    typedef int (*CSOps)(pid_t,unsigned int,void *,size_t);
-    CSOps status=(CSOps)dlsym(RTLD_DEFAULT,"csops");
-    uint32_t flags=0;
-    if(!status || status(getpid(),0,&flags,sizeof(flags))!=0 || !(flags&0x10000000u))return false;
-    size_t size=128u*1024u*1024u;
-    void *page=mmap(NULL,size,PROT_READ|PROT_EXEC,MAP_PRIVATE|MAP_ANON,-1,0);
-    if(page==MAP_FAILED)return false;
-    bool good=mprotect(page,size,PROT_READ|PROT_WRITE)==0 && mprotect(page,size,PROT_READ|PROT_EXEC)==0;
-    munmap(page,size);return good;
+bool legacy_ui_delete(SDL_Window *sdl,char *filename,size_t capacity) {
+    LegacyLibrary *view=legacyOverlay(sdl);
+    if(!view.deleteName)return false;
+    const char *name=view.deleteName.UTF8String;
+    bool valid=name && strlen(name)<capacity;
+    if(valid)memcpy(filename,name,strlen(name)+1);
+    view.deleteName=nil;
+    return valid;
 }
 // Exchange the actual SDL touch viewport in window-normalized coordinates.
 // Associated objects avoid interposing UIKit and stay local to the game window.

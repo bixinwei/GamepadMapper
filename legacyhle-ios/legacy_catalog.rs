@@ -154,6 +154,19 @@ pub fn list(dir:&Path)->Vec<Game> {
     games.sort_by(|a,b|a.title.to_lowercase().cmp(&b.title.to_lowercase()).then(a.path.cmp(&b.path)));
     games
 }
+pub fn delete_game(dir: &Path, filename: &str) -> Result<(), String> {
+    let path = Path::new(filename);
+    if path.file_name().and_then(|name| name.to_str()) != Some(filename) || !is_ipa(path) {
+        return Err("Invalid IPA filename".into());
+    }
+    let target = dir.join(path);
+    let metadata = fs::symlink_metadata(&target).map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("The selected item is no longer a game file".into());
+    }
+    fs::remove_file(target).map_err(|error| error.to_string())
+}
+
 pub fn import(path:&Path,dir:&Path)->Result<Game,String> {
     if !is_ipa(path) {return Err("Choose an .ipa file".into());}
     let game=inspect(path,true)?;
