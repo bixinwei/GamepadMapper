@@ -10,6 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
 // force emits a moved event even at an unchanged location; never invents movement.
 - (BOOL)move:(NSString *)key at:(CGPoint)p force:(BOOL)force;
 - (void)end:(NSString *)key;
+- (void)end:(NSString *)key at:(CGPoint)point;
 - (BOOL)has:(NSString *)key;
 // Cancel stale contacts if a game has removed/replaced their target view.
 - (NSUInteger)retireStaleInWindow:(UIWindow *)window;

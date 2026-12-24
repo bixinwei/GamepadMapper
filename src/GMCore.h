@@ -8,6 +8,7 @@ typedef struct { GMPoint next, remaining; bool clipped; } GMSwipeStep;
 // Convert normalized content bounds to window coordinates; invalid geometry falls back.
 GMRect gm_viewport_rect(GMRect window, GMRect normalized);
 GMRect gm_camera_bounds(GMPoint anchor, GMRect window, double range);
+bool gm_camera_should_handoff(GMPoint proposed, GMRect area);
 GMSwipeStep gm_swipe_step(GMPoint from, GMPoint delta, GMRect limits);
 GMSwipeStep gm_circle_swipe_step(GMPoint from, GMPoint delta, GMRect limits,
                                 GMPoint center, double radius);

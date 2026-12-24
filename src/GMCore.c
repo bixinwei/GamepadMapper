@@ -46,6 +46,12 @@ GMRect gm_camera_bounds(GMPoint anchor, GMRect window, double range) {
     return (GMRect){fmax(window.minX,anchor.x-range),fmax(window.minY,anchor.y-range),
                     fmin(window.maxX,anchor.x+range),fmin(window.maxY,anchor.y+range)};
 }
+bool gm_camera_should_handoff(GMPoint proposed, GMRect area) {
+    double marginX=(area.maxX-area.minX)*.15;
+    double marginY=(area.maxY-area.minY)*.15;
+    return proposed.x<=area.minX+marginX || proposed.x>=area.maxX-marginX ||
+           proposed.y<=area.minY+marginY || proposed.y>=area.maxY-marginY;
+}
 GMSwipeStep gm_swipe_step(GMPoint from, GMPoint delta, GMRect limits) {
     from.x=gm_clamp(from.x,limits.minX,limits.maxX);
     from.y=gm_clamp(from.y,limits.minY,limits.maxY);

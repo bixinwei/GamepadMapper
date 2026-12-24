@@ -26,7 +26,7 @@ NSMutableDictionary *GMDefaults(void) {
         @"rightDeadzone":@.12,@"rightSensitivity":@1.0,@"rightRadius":@.115,
         @"leftPower":@1.0,@"rightPower":@1.6,@"rightVertical":@1.0,@"outer":@.95,@"rightOuter":@.95,
         @"smoothing":@8.0,@"rightSmoothing":@10.0,@"leftMin":@.08,@"rightMin":@0,
-        @"leftWarm":@YES,@"rightWarm":@YES,@"rightLong":@NO,@"rightPaced":@NO,
+        @"leftWarm":@YES,@"rightWarm":@YES,
         @"leftInvertX":@NO,@"leftInvertY":@NO,@"rightInvertX":@NO,@"rightInvertY":@NO,
         @"leftCenterX":@0,@"leftCenterY":@0,@"rightCenterX":@0,@"rightCenterY":@0,@"calibrationDevice":@"",
         @"swipeRight":@YES,@"touchFixSide":@"off",@"bubbleX":@.95,@"bubbleY":@.08} mutableCopy];
@@ -34,7 +34,7 @@ NSMutableDictionary *GMDefaults(void) {
 NSMutableDictionary *GMParseProfile(id raw) {
     NSMutableDictionary *p=GMDefaults(); if (![raw isKindOfClass:NSDictionary.class]) return p;
     NSDictionary *r=raw;
-    for (NSString *k in @[@"enabled",@"swipeRight",@"leftWarm",@"rightWarm",@"rightLong",@"rightPaced",@"leftInvertX",@"leftInvertY",@"rightInvertX",@"rightInvertY"]) if ([r[k] isKindOfClass:NSNumber.class]) p[k]=@([r[k] boolValue]);
+    for (NSString *k in @[@"enabled",@"swipeRight",@"leftWarm",@"rightWarm",@"leftInvertX",@"leftInvertY",@"rightInvertX",@"rightInvertY"]) if ([r[k] isKindOfClass:NSNumber.class]) p[k]=@([r[k] boolValue]);
     if ([r[@"touchFixSide"] isKindOfClass:NSString.class] && [@[@"off",@"left",@"right",@"unknown"] containsObject:r[@"touchFixSide"]]) p[@"touchFixSide"]=r[@"touchFixSide"];
     if ([r[@"deadzone"] isKindOfClass:NSNumber.class]) p[@"deadzone"]=@(gm_clamp([r[@"deadzone"] doubleValue],.03,.5));
     if ([r[@"sensitivity"] isKindOfClass:NSNumber.class]) p[@"sensitivity"]=@(gm_clamp([r[@"sensitivity"] doubleValue],.3,2.5));

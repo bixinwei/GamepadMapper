@@ -27,7 +27,8 @@ int main(void) {
         assert([p[@"bindings"][@"A2"][@"mode"] isEqual:@"hold"]&&[p[@"bindings"][@"X8"][@"mode"] isEqual:@"fast"]);
         assert(!p[@"bindings"][@"bad"]&&!p[@"recoilOn"]&&!p[@"fireKey"]&&!p[@"recoilStrength"]);
         assert([p[@"leftWarm"] boolValue]&&![p[@"rightLong"] boolValue]);
-        p[@"rightLong"]=@YES;p[@"rightPaced"]=@YES;p[@"rightInvertY"]=@YES;p[@"rightOuter"]=@.88;
+        assert(!GMParseProfile(@{@"rightPaced":@YES,@"rightLong":@YES})[@"rightPaced"]);
+        p[@"rightInvertY"]=@YES;p[@"rightOuter"]=@.88;
         p[@"leftCenterX"]=@.07;p[@"calibrationDevice"]=@"Xbox";p[@"leftMin"]=@.12;
         NSData *json=[NSJSONSerialization dataWithJSONObject:p options:0 error:nil];
         NSDictionary *round=GMParseProfile([NSJSONSerialization JSONObjectWithData:json options:0 error:nil]);

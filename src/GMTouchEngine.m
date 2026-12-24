@@ -105,6 +105,11 @@ static BOOL ResolveHID(void) {
     if (!c.emitted) { [self.contacts removeObjectForKey:key]; return; }
     c.phase=UITouchPhaseEnded; self.dirty=YES;
 }
+- (void)end:(NSString *)key at:(CGPoint)point {
+    GMContact *contact=self.contacts[key];
+    if(contact && isfinite(point.x) && isfinite(point.y)) contact.point=point;
+    [self end:key];
+}
 - (BOOL)flush {
     if (!self.dirty || !self.contacts.count || self.failure || self.sending) return self.failure==nil;
     self.sending=YES;

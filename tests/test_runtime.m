@@ -16,8 +16,6 @@ static void GMAssertTest(BOOL ok, NSString *reason) {
 @property(nonatomic) BOOL missRSMove;
 @property(nonatomic) BOOL dirtyMock;
 @property(nonatomic) NSUInteger frame;
-@property(nonatomic) NSUInteger lastRSEndFrame;
-@property(nonatomic) BOOL paced;
 @property(nonatomic) BOOL watchRightHold;
 @property(nonatomic) NSUInteger rightOverlapBatches;
 @property(nonatomic) GMPoint rsTravel;
@@ -33,8 +31,6 @@ static void GMAssertTest(BOOL ok, NSString *reason) {
     GMAssertTest(!self.records[key],@"duplicate contact identity");
     if(self.missLS&&[key isEqual:@"LS"]) { self.missLS=NO; return NO; }
     if(self.missRS&&[key isEqual:@"RS"]) { self.missRS=NO; return NO; }
-    if(self.paced&&[key isEqual:@"RS"]&&self.lastRSEndFrame)
-        GMAssertTest(self.frame>self.lastRSEndFrame,@"paced right contact re-began in same frame");
     self.records[key]=[@{@"phase":@"began",@"point":[NSValue valueWithCGPoint:p],@"emitted":@NO} mutableCopy];
     self.begins++;self.dirtyMock=YES;return YES;
 }
@@ -55,7 +51,10 @@ static void GMAssertTest(BOOL ok, NSString *reason) {
     NSMutableDictionary *c=self.records[key];if(!c)return;
     if(![c[@"emitted"] boolValue]) { [self.records removeObjectForKey:key];return; }
     c[@"phase"]=@"ended";self.ends++;self.dirtyMock=YES;
-    if([key isEqual:@"RS"])self.lastRSEndFrame=self.frame;
+}
+- (void)end:(NSString *)key at:(CGPoint)point {
+    if(self.records[key])self.records[key][@"point"]=[NSValue valueWithCGPoint:point];
+    [self end:key];
 }
 - (BOOL)flush {
     if(!self.dirtyMock)return YES;
@@ -203,8 +202,8 @@ static void testEditorSize(CGSize size, UIEdgeInsets insets, NSString *name) {
     [editor.rightModeButtons[1] sendActionsForControlEvents:UIControlEventTouchUpInside];
     GMAssertTest([m.profile[@"swipeRight"] boolValue],@"explicit swipe mode failed");
     [editor layoutIfNeeded];
-    GMAssertTest(!editor.rangePreview.hidden&&fabs(editor.rangePreview.layer.cornerRadius*2-editor.rangePreview.bounds.size.width)<.01,
-        @"selected swipe camera should display a circle");
+    GMAssertTest(!editor.rangePreview.hidden&&fabs(editor.rangePreview.layer.cornerRadius)<.01,
+        @"selected swipe camera should display a rectangle");
     GMPinchFixture *pinch=[GMPinchFixture new];
     pinch.midpoint=editor.markers[@"RS"].center;
     pinch.phase=UIGestureRecognizerStateBegan;
@@ -302,25 +301,26 @@ static NSString *testJoystickMatrix(void) {
             objc_setAssociatedObject(w,(const void *)sel_registerName("legacyhle.mapper.viewport.v1"),
                 [NSValue valueWithCGRect:CGRectMake((1-fraction)/2,0,fraction,1)],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        for(int hz=30;hz<=120;hz*=2) for(int mode=0;mode<3;mode++) for(unsigned d=0;d<8;d++) {
+        for(int hz=30;hz<=120;hz*=2) for(unsigned d=0;d<8;d++) {
             @autoreleasepool {
                 GMRecordingEngine *e=[GMRecordingEngine new];GMMapper *m=joystickMapper(w,e);
-                m.profile[@"rightLong"]=@(mode==1);m.profile[@"rightPaced"]=@(mode==2);e.paced=mode==2;
                 [e begin:@"RT" at:CGPointMake(100,100) inWindow:w];
                 GMStickSample right={dirs[d],true};GMPoint input=gm_camera_delta(right.vector,[m stickRadius:@"RS"],1,1./hz);
                 double distance=hypot(input.x,input.y);
                 for(int f=0;f<hz*5;f++) {
+                    e.watchRightHold=YES;
                     step(m,e,left,right,1./hz);
+                    e.watchRightHold=NO;
                     double ratio=hypot(e.frameTravel.x,e.frameTravel.y)/distance;peak=MAX(peak,ratio);
-                    GMAssertTest(ratio<=1.25001,@"camera catch-up exceeded speed budget");
+                    GMAssertTest(ratio<=1.00001,@"camera exceeded per-frame speed");
                     GMAssertTest([e has:@"LS"]&&[e has:@"RT"]&&m.leftStarts==1,@"camera broke LS or held button");
                     frames++;
                 }
                 double err=hypot(input.x*hz*5-e.rsTravel.x,input.y*hz*5-e.rsTravel.y);
-                GMAssertTest(err<=distance*3.01,@"production camera lost more than bounded pending distance");
+                GMAssertTest(err<=distance*(m.rightRollovers+1.01),@"camera discarded movement outside handoff frames");
                 worst=MAX(worst,err/(distance*hz*5));
                 step(m,e,left,neutral,1./hz);
-                GMAssertTest(![e has:@"RS"]&&[e has:@"LS"]&&[e has:@"RT"]&&hypot(m.rightCarry.x,m.rightCarry.y)==0,@"RS release disturbed LS or left debt");
+                GMAssertTest(![e has:@"RS"]&&![e has:@"RS.relay"]&&[e has:@"LS"]&&[e has:@"RT"],@"RS release disturbed LS or left debt");
                 step(m,e,neutral,neutral,1./hz);
                 GMAssertTest(e.activeCount==1&&[e has:@"RT"],@"LS release did not preserve other contact");
                 [m clearInputs];GMAssertTest(!e.activeCount,@"cancel leaked contacts");
@@ -335,7 +335,7 @@ static NSString *testJoystickMatrix(void) {
     step(m,e,left,fine,1./120);GMAssertTest(![e has:@"RS"]&&[e has:@"LS"],@"RS transient begin fault not injected");
     step(m,e,left,fine,1./120);GMAssertTest([e has:@"RS"]&&e.rsTravel.x>0&&e.rsTravel.x<.25,@"sub-point aim lost on retry");
     e.missRSMove=YES;step(m,e,left,right,1./120);
-    GMAssertTest(m.rightCarry.x>0&&[e has:@"LS"],@"rejected RS move did not retain bounded carry");
+    GMAssertTest([e has:@"LS"]&&fabs(e.frameTravel.x)<1e-7,@"rejected RS move must not interrupt LS or report displacement");
     step(m,e,left,reverse,1./120);GMAssertTest(e.frameTravel.x<0&&fabs(e.frameTravel.y)<1e-7,@"old camera debt leaked into reversal");
     step(m,e,left,neutral,1./120);GMAssertTest(![e has:@"RS"]&&[e has:@"LS"],@"neutral failed after fault recovery");
     // Fixed RS mode, distinct contact identity, direction change and neutral.
@@ -361,7 +361,7 @@ static NSString *test(UIWindow *w) {
     [e begin:@"RT" at:CGPointMake(100,100) inWindow:w];
     step(m,e,left,right,1./60);
     GMAssertTest(e.firstBatchCount==3,@"three simultaneous contacts not batched");
-    GMAssertTest(e.moves==0,@"compat start should not move in the first frame");
+    GMAssertTest(e.moves==1,@"camera should move on the first frame while LS waits for touch warmup");
     step(m,e,left,right,1./60);
     GMAssertTest(e.moves>=2&&e.activeCount==3,@"two stick moves and held button missing");
     GMAssertTest(m.leftStarts==1,@"LS unexpected restart");
@@ -377,16 +377,8 @@ static NSString *test(UIWindow *w) {
     e.missLS=YES;step(m,e,left,neutral,1./60);GMAssertTest(![e has:@"LS"],@"transient miss not injected");
     step(m,e,left,neutral,1./60);GMAssertTest([e has:@"LS"]&&m.leftBeginMisses==1,@"transient miss not retried");
     [m clearInputs];GMAssertTest(e.activeCount==0,@"cancel left contacts alive");
-    // Frame-paced camera rollover exposes end in one tick and begin on a later tick.
-    e=[GMRecordingEngine new];e.paced=YES;m.touch=e;m.profile[@"rightPaced"]=@YES;m.profile[@"rightWarm"]=@YES;
-    for(int i=0;i<2400;i++)step(m,e,left,right,1./120);
-    GMAssertTest(m.rightPacedRollovers>2&&[e has:@"LS"],@"paced continuous camera failed");
-    step(m,e,left,(GMStickSample){{0,0},true},1./120);
-    GMAssertTest([e has:@"RS"]&&[e has:@"LS"]&&hypot(m.rightCarry.x,m.rightCarry.y)==0,
-        @"camera hysteresis should hold the last touch without applying stale displacement");
-    step(m,e,neutral,neutral,1./120);GMAssertTest(!e.activeCount,@"paced release leaked a touch");
     NSString *matrix=testJoystickMatrix();
-    return [@"PASS: native editor layout and control interactions, 12 UIKit screenshots (test canvas); H5GG overlay isolation; iOS simulator GMMapper with recording transport: three simultaneous contacts, delayed start, 60s sustained camera and independent LS/RT, transient LS retry, neutral/cancel, 20s paced rollover ordering\n" stringByAppendingString:matrix];
+    return [@"PASS: native editor layout and control interactions, 12 UIKit screenshots (test canvas); H5GG overlay isolation; iOS simulator GMMapper with recording transport: three simultaneous contacts, delayed start, 60s sustained camera and independent LS/RT, transient LS retry, neutral/cancel and overlapping camera handoff\n" stringByAppendingString:matrix];
 }
 
 // Actual UIKit event reception on a single multitouch view, using the unmodified

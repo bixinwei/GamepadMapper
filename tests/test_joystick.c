@@ -128,4 +128,14 @@ static void circular_camera(void) {
     assert(fabs(norm(sub(diagonal.next,anchor))-radius)<1e-6 && diagonal.clipped);
     puts("PASS: circular camera boundary, viewport clipping and continuous rollover");
 }
-int main(void){budget_test();filters();trajectories();circular_camera();return 0;}
+static void rectangular_handoff(void) {
+    GMRect area={10,20,210,120};
+    assert(!gm_camera_should_handoff((GMPoint){110,70},area));
+    assert(!gm_camera_should_handoff((GMPoint){179.99,104.99},area));
+    assert(gm_camera_should_handoff((GMPoint){180,70},area));
+    assert(gm_camera_should_handoff((GMPoint){40,70},area));
+    assert(gm_camera_should_handoff((GMPoint){110,35},area));
+    assert(gm_camera_should_handoff((GMPoint){110,105},area));
+    puts("PASS: rectangle handoff begins inside the outer 15% on all four sides");
+}
+int main(void){budget_test();filters();trajectories();circular_camera();rectangular_handoff();return 0;}

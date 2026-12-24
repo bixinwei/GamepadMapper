@@ -190,7 +190,6 @@ static NSString *GMProfilePath(NSString *identifier) {
 @property(nonatomic) BOOL testPressed;
 @property(nonatomic) BOOL inTestDispatch;
 @property(nonatomic) CGPoint rightPoint;
-@property(nonatomic) GMPoint rightCarry;
 @property(nonatomic) double rightRequestedDistance;
 @property(nonatomic) double rightDeliveredDistance;
 @property(nonatomic) NSUInteger rightNoProgressFrames;
@@ -201,7 +200,6 @@ static NSString *GMProfilePath(NSString *identifier) {
 @property(nonatomic) unsigned long long inputEpoch;
 @property(nonatomic) unsigned long long leftBeganFrame;
 @property(nonatomic) unsigned long long rightBeganFrame;
-@property(nonatomic) BOOL rightPacePending;
 @property(nonatomic) BOOL rightRelayContact;
 @property(nonatomic) GMPoint rawLeft;
 @property(nonatomic) GMPoint rawRight;
@@ -217,7 +215,6 @@ static NSString *GMProfilePath(NSString *identifier) {
 @property(nonatomic) BOOL calibrationInvalid;
 @property(nonatomic) NSUInteger staleContacts;
 @property(nonatomic) NSUInteger rightBeginMisses;
-@property(nonatomic) NSUInteger rightPacedRollovers;
 @property(nonatomic) CFTimeInterval controllerCheck;
 @property(nonatomic,strong) NSTimer *saveTimer;
 @property(nonatomic) NSUInteger rightRollovers;
@@ -289,7 +286,6 @@ static void GMSetIcon(UIButton *button, NSString *symbol, NSString *label) {
     button.accessibilityLabel=label;
 }
 static NSArray<NSString *> *GMLeftOptions(void) { return @[@"deadzone",@"sensitivity",@"radius",@"leftPower",@"leftMin",@"outer",@"smoothing"]; }
-static NSArray<NSString *> *GMRightOptions(void) { return @[@"rightDeadzone",@"rightSensitivity",@"rightRadius",@"rightPower",@"rightVertical",@"rightOuter",@"rightSmoothing"]; }
 static NSArray<NSString *> *GMExtraRightOptions(void) { return @[@"rightDeadzone",@"rightSensitivity",@"rightRadius",@"rightPower",@"rightVertical",@"rightOuter",@"rightSmoothing",@"rightMin"]; }
 static NSDictionary *GMOptionRanges(void) { return @{
     @"deadzone":@[@.03,@.5],@"sensitivity":@[@.3,@2.5],@"radius":@[@.04,@.25],@"leftPower":@[@.5,@3],@"leftMin":@[@0,@.5],
@@ -591,13 +587,15 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
         CGPoint cp=[self.mapper markerPointFor:selected]; CGRect gb=GMGameBounds(self.mapper.window);
         CGFloat shortSide=MIN(gb.size.width,gb.size.height);
         CGFloat rad=shortSide*[self rangeFractionForStick:selected];
-        _rangePreview.frame=CGRectMake(cp.x-rad,cp.y-rad,rad*2,rad*2);
-        _rangePreview.layer.cornerRadius=rad;
+        BOOL camera=rs&&[self.mapper.profile[@"swipeRight"] boolValue];
         CGRect visible=CGRectInset(gb,2,2);
         if(self.mapper.overlayWindow) {
             CGRect inWindow=[self.mapper.window convertRect:visible toWindow:self.mapper.overlayWindow];
             visible=[self convertRect:inWindow fromView:self.mapper.overlayWindow];
         }
+        CGRect range=CGRectMake(cp.x-rad,cp.y-rad,rad*2,rad*2);
+        _rangePreview.frame=camera?CGRectIntersection(range,visible):range;
+        _rangePreview.layer.cornerRadius=camera?0:rad;
         CAShapeLayer *clip=[CAShapeLayer layer];
         clip.frame=_rangePreview.bounds;
         clip.path=[UIBezierPath bezierPathWithRect:[_rangePreview convertRect:visible fromView:self]].CGPath;
@@ -693,7 +691,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
     if (self.active) [self ensureTop];
-    NSLog(@"[GamepadMapper 2.0] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"[GamepadMapper 2.1] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
 - (void)onControllerChange:(NSNotification *)n {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -714,7 +712,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     }
     if (foreground && self.active) [self ensureTop];
 }
-- (void)clearInputs { self.inputEpoch++; self.calibrationStart=0; [self.touch cancelAll]; [self.down removeAllObjects]; [self.tapDeadlines removeAllObjects]; self.waitNeutral=YES; self.rightPoint=CGPointZero; self.rightCarry=(GMPoint){0}; self.leftLastMove=0; self.rightLastMove=0; self.leftFilter=(GMStickFilter){0}; self.rightFilter=(GMStickFilter){0}; self.rightPacePending=NO; self.rightRelayContact=NO; self.leftBeganFrame=0; self.rightBeganFrame=0; self.testPressed=NO; }
+- (void)clearInputs { self.inputEpoch++; self.calibrationStart=0; [self.touch cancelAll]; [self.down removeAllObjects]; [self.tapDeadlines removeAllObjects]; self.waitNeutral=YES; self.rightPoint=CGPointZero; self.leftLastMove=0; self.rightLastMove=0; self.leftFilter=(GMStickFilter){0}; self.rightFilter=(GMStickFilter){0}; self.rightRelayContact=NO; self.leftBeganFrame=0; self.rightBeganFrame=0; self.testPressed=NO; }
 - (BOOL)isGameWindow:(UIWindow *)w {
     if (!w || w==self.overlayWindow || [w isKindOfClass:GMOverlayWindow.class] || w.hidden || w.alpha<.01 || CGRectIsEmpty(w.bounds)) return NO;
     // Don't attach to system text/keyboard windows, which may become key temporarily.
@@ -802,7 +800,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
     if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
     if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
-    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 2.0] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 2.1] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
 }
 - (void)ensureTop {
     if (!self.active || self.filePicker) return;
@@ -1001,22 +999,10 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
 }
 - (void)stickAction:(NSUInteger)i right:(BOOL)right {
     if(!self.overlay.editing) return;
-    NSString *prefix=right?@"right":@"left"; BOOL swipe=[self.profile[@"swipeRight"] boolValue];
+    NSString *prefix=right?@"right":@"left";
     if(i<3) {
         NSString *key=[prefix stringByAppendingString:@[@"InvertX",@"InvertY",@"Warm"][i]];
         self.profile[key]=@(![self.profile[key] boolValue]);
-    } else if(right && swipe) {
-        if(i==3) self.profile[@"rightLong"]=@(![self.profile[@"rightLong"] boolValue]);
-        else if(i==4) self.profile[@"rightPaced"]=@(![self.profile[@"rightPaced"] boolValue]);
-        else if(i==5) { [self requestCalibration]; return; }
-        else if(i==6) {
-            NSDictionary *defaults=GMDefaults();
-            for(NSString *k in GMRightOptions()) if(![@[@"rightRadius",@"rightSensitivity"] containsObject:k]) self.profile[k]=defaults[k];
-            self.profile[@"rightWarm"]=@YES; self.profile[@"rightLong"]=@NO; self.profile[@"rightPaced"]=@NO; self.note=@"已恢复推荐右摇杆参数";
-        } else {
-            for(NSString *k in @[@"leftCenterX",@"leftCenterY",@"rightCenterX",@"rightCenterY"]) self.profile[k]=@0;
-            self.profile[@"calibrationDevice"]=@""; self.calibrationStart=0; self.note=@"已清除摇杆校准";
-        }
     } else {
         if(i==3) {
             NSDictionary *defaults=GMDefaults(); NSArray *keys=right?GMExtraRightOptions():GMLeftOptions();
@@ -1067,7 +1053,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 2.0\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nRight requested motion: %.3f pt\nRight accepted motion: %.3f pt\nRight no-progress frames (excluding warmup): %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,self.rightRequestedDistance,self.rightDeliveredDistance,(unsigned long)self.rightNoProgressFrames,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 2.1\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight requested motion: %.3f pt\nRight accepted motion: %.3f pt\nRight no-progress frames (excluding warmup): %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,self.rightRequestedDistance,self.rightDeliveredDistance,(unsigned long)self.rightNoProgressFrames,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {
@@ -1112,42 +1098,27 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     double fraction=[(self.profile[@"cameraRange"] ?: @.55) doubleValue];
     return MIN(bounds.size.width,bounds.size.height)*fraction;
 }
-- (BOOL)longSeedSafe:(CGPoint)seed center:(CGPoint)center window:(UIWindow *)w {
-    UIView *target=[w hitTest:center withEvent:nil];
-    if(!target||[w hitTest:seed withEvent:nil]!=target) return NO;
-    if(self.overlay.testing) return YES;
-    NSDictionary *bindings=self.profile[@"bindings"];
-    CGRect game=GMGameBounds(w); double clearance=MIN(game.size.width,game.size.height)*.055;
-    for(NSString *key in bindings) if(![key isEqual:@"RS"]&&[self bindingOn:key]) {
-        CGPoint p=[self pointFor:key];
-        double needed=[key isEqual:@"LS"]?MAX(clearance,[self stickRadius:@"LS"]):clearance;
-        if(hypot(p.x-seed.x,p.y-seed.y)<needed) return NO;
-    }
-    return YES;
+- (GMRect)cameraArea {
+    CGPoint anchor=[self stickCenter:@"RS"];
+    return gm_camera_bounds((GMPoint){anchor.x,anchor.y},[self stickLimits:@"RS"],[self cameraRadius]);
 }
-- (BOOL)startStick:(NSString *)key sample:(GMStickSample)sample {
+- (BOOL)startStick:(NSString *)key {
     BOOL left=[key isEqual:@"LS"];
-    if(!left)key=[self rightContactKey];
-    if([self.touch has:key]) return YES;
-    CGPoint center=[self stickCenter:key]; UIWindow *w=[self inputWindow];
-    if(!left && [self.profile[@"swipeRight"] boolValue]) {
-        GMRect limits=[self stickLimits:@"RS"];
-        double radius=[self cameraRadius];
-        GMPoint d={sample.vector.x,sample.vector.y*[self.profile[@"rightVertical"] doubleValue]};
-        GMPoint anchor={center.x,center.y};
-        GMSwipeStep probe=gm_circle_swipe_step(anchor,d,limits,anchor,radius);
-        if((self.rightPacePending && [self.profile[@"rightLong"] boolValue]) ||
-            hypot(probe.next.x-anchor.x,probe.next.y-anchor.y)<1e-7) {
-            GMPoint seed=gm_circle_camera_seed(anchor,limits,radius,d,true);
-            CGPoint candidate=CGPointMake(seed.x,seed.y);
-            if([self longSeedSafe:candidate center:center window:w]) center=candidate;
+    CGPoint center=[self stickCenter:key];
+    UIWindow *window=[self inputWindow];
+    if(!left) {
+        key=[self rightContactKey];
+        if([self.profile[@"swipeRight"] boolValue]) {
+            GMRect area=[self cameraArea];
+            center=CGPointMake((area.minX+area.maxX)/2,(area.minY+area.maxY)/2);
         }
     }
-    if(![self.touch begin:key at:center inWindow:w]) {
+    if([self.touch has:key]) return YES;
+    if(![self.touch begin:key at:center inWindow:window]) {
         if(left) self.leftBeginMisses++; else self.rightBeginMisses++; return NO;
     }
     if(left) { self.leftStarts++; self.leftLastMove=0; self.leftBeganFrame=self.inputFrame; }
-    else { self.rightLastMove=0; self.rightBeganFrame=self.inputFrame; self.rightPoint=center; self.rightPacePending=NO; }
+    else { self.rightLastMove=0; self.rightBeganFrame=self.inputFrame; self.rightPoint=center; }
     return YES;
 }
 - (void)moveFixed:(NSString *)key sample:(GMStickSample)sample now:(CFTimeInterval)now {
@@ -1165,80 +1136,39 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     }
 }
 - (void)moveCamera:(GMStickSample)sample dt:(double)dt {
-    if(hypot(sample.vector.x,sample.vector.y)<=1e-7) { self.rightCarry=(GMPoint){0}; return; }
-    GMPoint input=gm_camera_delta(sample.vector,[self stickRadius:@"RS"],[self.profile[@"rightVertical"] doubleValue],dt);
-    GMCameraBudget budget=gm_camera_budget(self.rightCarry,input);
-    GMPoint applied={0};
-    self.rightRequestedDistance+=hypot(input.x,input.y);
-    self.rightCarry=gm_camera_carry(budget,applied);
-    if(![self.touch has:[self rightContactKey]]) { self.rightNoProgressFrames++; return; }
-    unsigned settle=[self.profile[@"rightWarm"] boolValue]?1:0;
-    if(!gm_hold_ready(self.inputFrame,self.rightBeganFrame,settle)) return;
-    UIWindow *w=[self inputWindow];
-    CGPoint center=[self stickCenter:@"RS"];
-    GMPoint anchor={center.x,center.y}; GMRect limits=[self stickLimits:@"RS"];
-    double radius=[self cameraRadius];
-    GMPoint from={self.rightPoint.x,self.rightPoint.y};
-    GMPoint delta=budget.request;
-    BOOL longStroke=[self.profile[@"rightLong"] boolValue], paced=[self.profile[@"rightPaced"] boolValue];
-    GMCameraPlan plan=gm_circle_camera_plan(from,anchor,delta,limits,radius,longStroke,paced);
-    // An anchor exactly on the usable boundary cannot start a new drag toward
-    // that edge. Recover only if the alternative lands in the same safe view.
-    GMSwipeStep anchorProbe=gm_circle_swipe_step(anchor,delta,limits,anchor,radius);
-    if(!longStroke && plan.rolloverNeeded &&
-       hypot(anchorProbe.next.x-anchor.x,anchorProbe.next.y-anchor.y)<=1e-7) {
-        GMPoint seed=gm_circle_camera_seed(anchor,limits,radius,delta,true);
-        if([self longSeedSafe:CGPointMake(seed.x,seed.y) center:center window:w]) {
-            longStroke=YES; plan=gm_circle_camera_plan(from,anchor,delta,limits,radius,YES,paced);
+    GMPoint delta=gm_camera_delta(sample.vector,[self stickRadius:@"RS"],[self.profile[@"rightVertical"] doubleValue],dt);
+    double distance=hypot(delta.x,delta.y);
+    if(distance<=1e-7) return;
+    self.rightRequestedDistance+=distance;
+    NSString *oldKey=[self rightContactKey];
+    if(![self.touch has:oldKey]) { self.rightNoProgressFrames++; return; }
+
+    GMRect area=[self cameraArea];
+    GMPoint proposed={self.rightPoint.x+delta.x,self.rightPoint.y+delta.y};
+    CGPoint endpoint=CGPointMake(proposed.x,proposed.y);
+    if(!gm_camera_should_handoff(proposed,area)) {
+        if([self.touch move:oldKey at:endpoint force:YES]) {
+            self.rightPoint=endpoint;
+            self.rightDeliveredDistance+=distance;
         }
+        return;
     }
-    // A fresh down must stay on the same UIKit hit surface as the marked anchor.
-    // Within a single game-rendering view the user still needs a control-free region.
-    if(longStroke && !paced) {
-        for(size_t i=0;i<plan.count;i++) if(plan.segments[i].restart &&
-            ![self longSeedSafe:CGPointMake(plan.segments[i].start.x,plan.segments[i].start.y) center:center window:w]) {
-            plan=gm_circle_camera_plan(from,anchor,delta,limits,radius,false,false);break;
-        }
-    }
+
+    CGPoint center=CGPointMake((area.minX+area.maxX)/2,(area.minY+area.maxY)/2);
+    NSString *nextKey=self.rightRelayContact?@"RS":@"RS.relay";
     unsigned long long epoch=self.inputEpoch;
-    for(size_t i=0;i<plan.count;i++) {
-        GMCameraSegment seg=plan.segments[i];
-        if(seg.restart) {
-            if(![self.touch flush]||epoch!=self.inputEpoch) return;
-            CGPoint seed=CGPointMake(seg.start.x,seg.start.y);
-            NSString *oldKey=[self rightContactKey];
-            NSString *nextKey=self.rightRelayContact?@"RS":@"RS.relay";
-            if(![self.touch begin:nextKey at:seed inWindow:w]) { self.rightBeginMisses++; return; }
-            // The replacement reaches the game while the old contact is still down.
-            if(![self.touch flush]||epoch!=self.inputEpoch) return;
-            [self.touch end:oldKey];
-            self.rightRelayContact=!self.rightRelayContact;
-            self.rightPoint=seed; self.rightRollovers++;
-            if(![self.touch flush]||epoch!=self.inputEpoch) return;
-        }
-        CGPoint next=CGPointMake(seg.end.x,seg.end.y);
-        // The old .25pt filter quantized small camera motions into jerks.
-        // Send every real sub-point displacement, but never fabricate motion.
-        CGPoint old=self.rightPoint;
-        if(hypot(next.x-old.x,next.y-old.y)>1e-8 &&
-           [self.touch move:[self rightContactKey] at:next force:YES]) {
-            self.rightPoint=next;
-            applied.x+=next.x-old.x; applied.y+=next.y-old.y;
-            self.rightDeliveredDistance+=hypot(next.x-old.x,next.y-old.y);
-            self.rightCarry=gm_camera_carry(budget,applied);
-        }
+    if(![self.touch begin:nextKey at:center inWindow:[self inputWindow]]) {
+        self.rightBeginMisses++;
+        return;
     }
-    if(paced && plan.rolloverNeeded && hypot(plan.remaining.x,plan.remaining.y)>1e-7) {
-        GMPoint seed=gm_circle_camera_seed(anchor,limits,radius,plan.remaining,longStroke);
-        if(longStroke&&![self longSeedSafe:CGPointMake(seed.x,seed.y) center:center window:w]) seed=anchor;
-        GMSwipeStep probe=gm_circle_swipe_step(seed,plan.remaining,limits,anchor,radius);
-        if(hypot(probe.next.x-seed.x,probe.next.y-seed.y)<=1e-7) return;
-        // Expose End and the next Began in DIFFERENT display-link ticks.
-        if(![self.touch flush]||epoch!=self.inputEpoch) return;
-        [self.touch end:[self rightContactKey]]; if(![self.touch flush]||epoch!=self.inputEpoch) return;
-        self.rightPacePending=YES; self.rightPacedRollovers++; self.rightRollovers++;
-    }
-    if(hypot(applied.x,applied.y)<=1e-7) self.rightNoProgressFrames++;
+    if(![self.touch flush]||epoch!=self.inputEpoch) return;
+    endpoint.x=gm_clamp(endpoint.x,area.minX,area.maxX);
+    endpoint.y=gm_clamp(endpoint.y,area.minY,area.maxY);
+    [self.touch end:oldKey at:endpoint];
+    self.rightRelayContact=!self.rightRelayContact;
+    self.rightPoint=center;
+    self.rightRollovers++;
+    [self.touch flush];
 }
 - (void)updateSticksLeft:(GMStickSample)ls right:(GMStickSample)rs dt:(double)dt now:(CFTimeInterval)now {
     BOOL left=[self stickEnabled:@"LS"]&&ls.active, right=[self stickEnabled:@"RS"]&&rs.active;
@@ -1248,14 +1178,12 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
         [self.touch end:@"RS"];
         [self.touch end:@"RS.relay"];
         self.rightRelayContact=NO;
-        self.rightPacePending=NO;
         self.rightLastMove=0;
     }
-    if(!right||!swipe) self.rightCarry=(GMPoint){0};
     unsigned long long epoch=self.inputEpoch;
     // Start both touches in the same batch, along with new button contacts.
-    if(left) [self startStick:@"LS" sample:ls];
-    if(right && (!swipe || hypot(rs.vector.x,rs.vector.y)>1e-7)) [self startStick:@"RS" sample:rs];
+    if(left) [self startStick:@"LS"];
+    if(right && (!swipe || hypot(rs.vector.x,rs.vector.y)>1e-7)) [self startStick:@"RS"];
     if(![self.touch flush]||epoch!=self.inputEpoch) return;
     if(left) [self moveFixed:@"LS" sample:ls now:now];
     if(right) {
@@ -1300,7 +1228,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
         if([self bindingOn:@"LS"]&&![self.touch has:@"LS"])reserve++;
         if([self bindingOn:@"RS"]) {
             if(![self.touch has:[self rightContactKey]])reserve++;
-            if([self.profile[@"swipeRight"] boolValue]&&![self.profile[@"rightPaced"] boolValue])reserve++;
+            if([self.profile[@"swipeRight"] boolValue])reserve++;
         }
         if (self.touch.activeCount>=16-reserve) return;
     }
@@ -1313,7 +1241,6 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     self.inputFrame++;
     CFTimeInterval now=link.timestamp;
     double elapsed=self.lastTick?now-self.lastTick:0;
-    if(elapsed>.05||elapsed<0||!isfinite(elapsed)) self.rightCarry=(GMPoint){0};
     double dt=gm_frame_dt(elapsed,link.targetTimestamp-link.timestamp); self.lastTick=now;
     UIWindow *w=self.window;
     if (![self isGameWindow:w] || !self.overlayWindow || self.overlayWindow.windowScene!=w.windowScene || ![self.orientation isEqual:GMOrientation(w)] || ![self.profileIdentifier isEqual:GMProfileIdentifier(w)]) { [self ensureTop]; w=self.window; }
