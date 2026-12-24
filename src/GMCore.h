@@ -9,6 +9,8 @@ typedef struct { GMPoint next, remaining; bool clipped; } GMSwipeStep;
 GMRect gm_viewport_rect(GMRect window, GMRect normalized);
 GMRect gm_camera_bounds(GMPoint anchor, GMRect window, double range);
 GMSwipeStep gm_swipe_step(GMPoint from, GMPoint delta, GMRect limits);
+GMSwipeStep gm_circle_swipe_step(GMPoint from, GMPoint delta, GMRect limits,
+                                GMPoint center, double radius);
 double gm_clamp(double value, double lo, double hi);
 GMPoint gm_stick(double x, double y, double deadzone, double sensitivity);
 GMPoint gm_offset(GMPoint center, GMPoint delta, double radius);
@@ -60,5 +62,8 @@ typedef struct {
 GMPoint gm_camera_seed(GMPoint anchor,GMRect limits,GMPoint delta,bool longStroke);
 GMCameraPlan gm_camera_plan(GMPoint from,GMPoint anchor,GMPoint delta,GMRect limits,
                            bool longStroke,bool paced);
+GMPoint gm_circle_camera_seed(GMPoint anchor, GMRect limits, double radius, GMPoint delta, bool longStroke);
+GMCameraPlan gm_circle_camera_plan(GMPoint from, GMPoint anchor, GMPoint delta, GMRect limits,
+                                   double radius, bool longStroke, bool paced);
 bool gm_hold_ready(unsigned long long frame,unsigned long long began,unsigned settleFrames);
 #endif

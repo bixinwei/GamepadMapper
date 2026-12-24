@@ -40,7 +40,7 @@ NSMutableDictionary *GMParseProfile(id raw) {
     if ([r[@"sensitivity"] isKindOfClass:NSNumber.class]) p[@"sensitivity"]=@(gm_clamp([r[@"sensitivity"] doubleValue],.3,2.5));
     if ([r[@"radius"] isKindOfClass:NSNumber.class]) p[@"radius"]=@(gm_clamp([r[@"radius"] doubleValue],.04,.25));
     // Preserve explicit ranges in older profiles and imported game-specific mappings.
-    if ([r[@"cameraRange"] isKindOfClass:NSNumber.class]) p[@"cameraRange"]=@(gm_clamp([r[@"cameraRange"] doubleValue],.15,.90));
+    if ([r[@"cameraRange"] isKindOfClass:NSNumber.class]) p[@"cameraRange"]=@(gm_clamp([r[@"cameraRange"] doubleValue],.04,.90));
     // Migrate legacy shared settings without changing the user's existing sensitivities.
     p[@"rightDeadzone"]=p[@"deadzone"]; p[@"rightSensitivity"]=p[@"sensitivity"]; p[@"rightRadius"]=p[@"radius"];
     NSDictionary *ranges=@{@"rightDeadzone":@[@.03,@.5],@"rightSensitivity":@[@.3,@2.5],@"rightRadius":@[@.04,@.25],@"leftPower":@[@.5,@3],@"rightPower":@[@.5,@3],@"rightVertical":@[@.4,@2],@"outer":@[@.8,@1],@"smoothing":@[@0,@45],@"leftMin":@[@0,@.5],@"rightMin":@[@0,@.5],@"leftCenterX":@[@-.25,@.25],@"leftCenterY":@[@-.25,@.25],@"rightCenterX":@[@-.25,@.25],@"rightCenterY":@[@-.25,@.25]};

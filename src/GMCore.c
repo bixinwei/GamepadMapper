@@ -62,6 +62,27 @@ GMSwipeStep gm_swipe_step(GMPoint from, GMPoint delta, GMRect limits) {
     return (GMSwipeStep){next,{delta.x*(1-t),delta.y*(1-t)},t<1.0-1e-9};
 }
 
+GMSwipeStep gm_circle_swipe_step(GMPoint from, GMPoint delta, GMRect limits,
+                                GMPoint center, double radius) {
+    if (radius <= 0) return gm_swipe_step(from, delta, limits);
+    from=gm_swipe_step(from,(GMPoint){0},limits).next;
+    double x=from.x-center.x, y=from.y-center.y, length=hypot(x,y);
+    if (length>radius) {
+        from=(GMPoint){center.x+x*radius/length,center.y+y*radius/length};
+        x=from.x-center.x; y=from.y-center.y;
+    }
+    double speed=hypot(delta.x,delta.y);
+    if (!isfinite(speed)||speed==0) return (GMSwipeStep){from,{0,0},false};
+    double ux=delta.x/speed, uy=delta.y/speed;
+    double projection=x*ux+y*uy;
+    double distance=sqrt(fmax(0,projection*projection+radius*radius-x*x-y*y))-projection;
+    double fraction=gm_clamp(distance/speed,0,1);
+    GMSwipeStep step=gm_swipe_step(from,(GMPoint){delta.x*fraction,delta.y*fraction},limits);
+    step.remaining=(GMPoint){delta.x-(step.next.x-from.x),delta.y-(step.next.y-from.y)};
+    step.clipped=hypot(step.remaining.x,step.remaining.y)>1e-7;
+    return step;
+}
+
 double gm_tap_deadline(double now, bool fast) { return now + (fast ? 0.0 : 0.030); }
 
 GMPoint gm_rotate180_point(GMPoint p, GMPoint center) { return (GMPoint){2.0*center.x-p.x,2.0*center.y-p.y}; }
@@ -195,7 +216,7 @@ GMPoint gm_camera_carry(GMCameraBudget b,GMPoint applied) {
     missing=gm_clamp(missing,0,3*speed);
     return (GMPoint){unit.x*missing,unit.y*missing};
 }
-GMPoint gm_camera_seed(GMPoint anchor,GMRect limits,GMPoint delta,bool longStroke) {
+GMPoint gm_circle_camera_seed(GMPoint anchor,GMRect limits,double radius,GMPoint delta,bool longStroke) {
     anchor=gm_swipe_step(anchor,(GMPoint){0,0},limits).next;
     if (!longStroke || !isfinite(delta.x)||!isfinite(delta.y)) return anchor;
     double mag=hypot(delta.x,delta.y);
@@ -203,21 +224,26 @@ GMPoint gm_camera_seed(GMPoint anchor,GMRect limits,GMPoint delta,bool longStrok
     GMPoint unit={delta.x/mag,delta.y/mag};
     // Project backwards along the real swipe direction. Use a small margin from the edge.
     double back=2*hypot(limits.maxX-limits.minX,limits.maxY-limits.minY);
-    GMPoint edge=gm_swipe_step(anchor,(GMPoint){-unit.x*back,-unit.y*back},limits).next;
+    GMPoint edge=gm_circle_swipe_step(anchor,(GMPoint){-unit.x*back,-unit.y*back},limits,anchor,radius).next;
     double dist=hypot(edge.x-anchor.x,edge.y-anchor.y);
     double inset=fmin(3,dist*.10);
-    return gm_swipe_step(edge,(GMPoint){unit.x*inset,unit.y*inset},limits).next;
+    return gm_circle_swipe_step(edge,(GMPoint){unit.x*inset,unit.y*inset},limits,anchor,radius).next;
 }
-GMCameraPlan gm_camera_plan(GMPoint from,GMPoint anchor,GMPoint delta,GMRect limits,bool longStroke,bool paced) {
+GMPoint gm_camera_seed(GMPoint anchor,GMRect limits,GMPoint delta,bool longStroke) {
+    return gm_circle_camera_seed(anchor,limits,0,delta,longStroke);
+}
+GMCameraPlan gm_circle_camera_plan(GMPoint from,GMPoint anchor,GMPoint delta,GMRect limits,
+                                  double radius,bool longStroke,bool paced) {
     GMCameraPlan p={0}; p.remaining=delta;
     if(!isfinite(delta.x)||!isfinite(delta.y)||!isfinite(from.x)||!isfinite(from.y)||
        !isfinite(anchor.x)||!isfinite(anchor.y)||limits.maxX<=limits.minX||limits.maxY<=limits.minY) {
         p.remaining=(GMPoint){0,0}; return p;
     }
     bool restart=false;
-    from=gm_swipe_step(from,(GMPoint){0,0},limits).next;
+    anchor=gm_swipe_step(anchor,(GMPoint){0},limits).next;
+    from=gm_circle_swipe_step(from,(GMPoint){0},limits,anchor,radius).next;
     while (p.count<GM_CAMERA_SEGMENTS && hypot(p.remaining.x,p.remaining.y)>1e-7) {
-        GMSwipeStep step=gm_swipe_step(from,p.remaining,limits);
+        GMSwipeStep step=gm_circle_swipe_step(from,p.remaining,limits,anchor,radius);
         // Keep an initial zero-length segment only when the boundary requires an explicit restart.
         if (hypot(step.next.x-from.x,step.next.y-from.y)>1e-7 || (!p.count&&step.clipped))
             p.segments[p.count++]=(GMCameraSegment){from,step.next,restart};
@@ -225,12 +251,15 @@ GMCameraPlan gm_camera_plan(GMPoint from,GMPoint anchor,GMPoint delta,GMRect lim
         if(!step.clipped || hypot(p.remaining.x,p.remaining.y)<=1e-7) { p.remaining=(GMPoint){0,0}; break; }
         p.rolloverNeeded=true;
         if(paced) break; // let a frame-based game observe End before a future Began
-        GMPoint seed=gm_camera_seed(anchor,limits,p.remaining,longStroke);
-        GMSwipeStep probe=gm_swipe_step(seed,p.remaining,limits);
+        GMPoint seed=gm_circle_camera_seed(anchor,limits,radius,p.remaining,longStroke);
+        GMSwipeStep probe=gm_circle_swipe_step(seed,p.remaining,limits,anchor,radius);
         if (hypot(probe.next.x-seed.x,probe.next.y-seed.y)<=1e-7) break;
         from=seed; restart=true;
     }
     return p;
+}
+GMCameraPlan gm_camera_plan(GMPoint from,GMPoint anchor,GMPoint delta,GMRect limits,bool longStroke,bool paced) {
+    return gm_circle_camera_plan(from,anchor,delta,limits,0,longStroke,paced);
 }
 bool gm_hold_ready(unsigned long long frame,unsigned long long began,unsigned settleFrames) {
     return frame>=began && frame-began>=settleFrames;

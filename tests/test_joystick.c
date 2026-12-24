@@ -106,4 +106,26 @@ static void trajectories(void) {
     }
     printf("PASS: %u camera cases, %llu frames, %llu rollovers; worst displacement error immediate %.5f%%, long %.5f%%, paced %.5f%%; peak delivered/input %.3f\n",cases,(unsigned long long)frames,(unsigned long long)rollovers,100*worstLoss[0],100*worstLoss[1],100*worstLoss[2],maxStep);
 }
-int main(void){budget_test();filters();trajectories();return 0;}
+static void circular_camera(void) {
+    GMPoint anchor={60,50}, position=anchor, total={0}, delta={4,3};
+    GMRect visible={0,0,80,100};
+    const double radius=26;
+    unsigned rollovers=0;
+    for(int i=0;i<2400;i++) {
+        GMCameraPlan p=gm_circle_camera_plan(position,anchor,delta,visible,radius,false,false);
+        for(size_t j=0;j<p.count;j++) {
+            GMCameraSegment seg=p.segments[j];
+            assert(in(seg.start,visible)&&in(seg.end,visible));
+            assert(norm(sub(seg.start,anchor))<=radius+1e-6);
+            assert(norm(sub(seg.end,anchor))<=radius+1e-6);
+            if(seg.restart)rollovers++;
+            total=add(total,sub(seg.end,seg.start));
+            position=seg.end;
+        }
+    }
+    assert(rollovers>0 && norm(sub(total,(GMPoint){9600,7200}))<1e-5);
+    GMSwipeStep diagonal=gm_circle_swipe_step(anchor,(GMPoint){-60,-80},visible,anchor,radius);
+    assert(fabs(norm(sub(diagonal.next,anchor))-radius)<1e-6 && diagonal.clipped);
+    puts("PASS: circular camera boundary, viewport clipping and continuous rollover");
+}
+int main(void){budget_test();filters();trajectories();circular_camera();return 0;}

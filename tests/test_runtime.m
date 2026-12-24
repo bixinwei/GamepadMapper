@@ -124,6 +124,15 @@ static void testOverlayRepair(UIWindow *w) {
 @implementation GMLayoutFixture
 - (UIEdgeInsets)safeAreaInsets { return self.fixtureInsets; }
 @end
+@interface GMPinchFixture : UIPinchGestureRecognizer
+@property(nonatomic) UIGestureRecognizerState phase;
+@property(nonatomic) CGPoint midpoint;
+@end
+@implementation GMPinchFixture
+- (UIGestureRecognizerState)state { return self.phase; }
+- (NSUInteger)numberOfTouches { return 2; }
+- (CGPoint)locationInView:(UIView *)view { return self.midpoint; }
+@end
 static void captureEditor(UIView *canvas, NSString *name) {
     NSString *doc=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
     NSString *dir=[doc stringByAppendingPathComponent:@"gm-screenshots"];
@@ -184,7 +193,29 @@ static void testEditorSize(CGSize size, UIEdgeInsets insets, NSString *name) {
     GMAssertTest(!editor.rangePreview.hidden,@"fixed right stick should show its radius");
     [editor.rightModeButtons[1] sendActionsForControlEvents:UIControlEventTouchUpInside];
     GMAssertTest([m.profile[@"swipeRight"] boolValue],@"explicit swipe mode failed");
-    GMAssertTest(editor.rangePreview.hidden,@"swipe camera should only show its anchor");
+    [editor layoutIfNeeded];
+    GMAssertTest(!editor.rangePreview.hidden&&fabs(editor.rangePreview.layer.cornerRadius*2-editor.rangePreview.bounds.size.width)<.01,
+        @"selected swipe camera should display a circle");
+    GMPinchFixture *pinch=[GMPinchFixture new];
+    pinch.midpoint=editor.markers[@"RS"].center;
+    pinch.phase=UIGestureRecognizerStateBegan;
+    double speed=[m.profile[@"rightRadius"] doubleValue];
+    [editor onStickPinch:pinch];
+    pinch.phase=UIGestureRecognizerStateChanged; pinch.scale=.5;
+    [editor onStickPinch:pinch];
+    GMAssertTest(fabs([m.profile[@"cameraRange"] doubleValue]-.275)<.001&&
+        [m.profile[@"rightRadius"] doubleValue]==speed,@"RS pinch should resize without changing swipe speed");
+    pinch.phase=UIGestureRecognizerStateEnded;
+    [editor onStickPinch:pinch];
+    pinch.midpoint=editor.markers[@"LS"].center;
+    pinch.phase=UIGestureRecognizerStateBegan;
+    [editor onStickPinch:pinch];
+    pinch.phase=UIGestureRecognizerStateChanged; pinch.scale=1.5;
+    [editor onStickPinch:pinch];
+    GMAssertTest(fabs([m.profile[@"radius"] doubleValue]-.1725)<.001,@"LS pinch should change stick travel");
+    pinch.phase=UIGestureRecognizerStateEnded;
+    [editor onStickPinch:pinch];
+    [m selectMarker:@"RS"];
     editor.advancedSliders[@"rightSensitivity"].value=1.4;
     [editor.advancedSliders[@"rightSensitivity"] sendActionsForControlEvents:UIControlEventValueChanged];
     GMAssertTest(fabs([m.profile[@"rightSensitivity"] doubleValue]-1.4)<.01,@"adjusting contextual sensitivity failed");

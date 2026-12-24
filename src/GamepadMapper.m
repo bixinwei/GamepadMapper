@@ -88,7 +88,7 @@ static NSString *GMProfilePath(NSString *identifier) {
 @property(nonatomic,copy) NSString *keyName;
 @end
 @implementation GMMarker @end
-@interface GMOverlay : UIView
+@interface GMOverlay : UIView <UIGestureRecognizerDelegate>
 @property(nonatomic,weak) GMMapper *mapper;
 @property(nonatomic,strong) UIButton *bubble;
 @property(nonatomic,strong) UIView *panel;
@@ -119,6 +119,8 @@ static NSString *GMProfilePath(NSString *identifier) {
 @property(nonatomic) BOOL moreOpen;
 @property(nonatomic) BOOL inspectorOpen;
 @property(nonatomic) BOOL dragging;
+@property(nonatomic,copy) NSString *pinchStick;
+@property(nonatomic) CGFloat pinchRadius;
 @property(nonatomic) BOOL resetArmed;
 @property(nonatomic,strong) NSMutableDictionary<NSString *,GMMarker *> *markers;
 @property(nonatomic,strong) UIButton *testTarget;
@@ -132,6 +134,7 @@ static NSString *GMProfilePath(NSString *identifier) {
 - (void)refresh;
 - (void)syncMarkers;
 - (void)closeSubpanels;
+- (void)onStickPinch:(UIPinchGestureRecognizer *)pinch;
 @end
 
 // Separate app-local overlay window. Transparent regions must not steal game touches.
@@ -396,6 +399,9 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     _rangePreview=[UIView new]; _rangePreview.userInteractionEnabled=NO; _rangePreview.layer.borderWidth=1.5;
     _rangePreview.layer.borderColor=GMAccent().CGColor; _rangePreview.backgroundColor=[GMAccent() colorWithAlphaComponent:.05];
     _rangePreview.hidden=YES; [self insertSubview:_rangePreview belowSubview:_panel];
+    UIPinchGestureRecognizer *resize=[[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(onStickPinch:)];
+    resize.delegate=self;
+    [self addGestureRecognizer:resize];
     _testLS=[GMProbeView new]; _testLS.name=@"LS"; _testLS.hidden=YES; [self addSubview:_testLS];
     _testRS=[GMProbeView new]; _testRS.name=@"RS"; _testRS.hidden=YES; [self addSubview:_testRS];
     _testTarget=GMButton(@"按手柄 A 点击这里",self,@selector(onHit)); _testTarget.hidden=YES; _testTarget.backgroundColor=[UIColor colorWithRed:.04 green:.42 blue:.32 alpha:1]; [self addSubview:_testTarget];
@@ -409,7 +415,9 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     for (NSString *k in bindings) {
         if (self.markers[k]) continue;
         GMMarker *m=[GMMarker new]; m.keyName=k; m.text=k; m.textColor=UIColor.whiteColor; m.textAlignment=NSTextAlignmentCenter; m.font=[UIFont boldSystemFontOfSize:12]; m.userInteractionEnabled=YES; m.layer.borderWidth=2;
-        UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)]; [m addGestureRecognizer:pan];
+        UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
+        pan.maximumNumberOfTouches=1;
+        [m addGestureRecognizer:pan];
         UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onMarkerTap:)]; [tap requireGestureRecognizerToFail:pan]; [m addGestureRecognizer:tap];
         m.hidden=YES; self.markers[k]=m; [self insertSubview:m belowSubview:self.panel];
     }
@@ -457,7 +465,65 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
 }
 - (void)onExitTest { [self.mapper stopTest]; }
 - (void)onHit { [self.mapper recordHit]; }
+- (NSString *)stickNearPinch:(UIPinchGestureRecognizer *)pinch {
+    if(pinch.numberOfTouches<2)return nil;
+    CGPoint mid=[pinch locationInView:self];
+    NSString *best=nil;
+    CGFloat nearest=CGFLOAT_MAX;
+    for(NSString *key in @[@"LS",@"RS"]) {
+        GMMarker *marker=self.markers[key];
+        if(!marker||marker.hidden)continue;
+        CGFloat distance=hypot(mid.x-marker.center.x,mid.y-marker.center.y);
+        if(distance<nearest&&distance<=38) { best=key; nearest=distance; }
+    }
+    return best;
+}
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    return self.editing&&!self.testing&&!self.dragging&&
+        [self stickNearPinch:(UIPinchGestureRecognizer *)gesture]!=nil;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b {
+    return ([a isKindOfClass:UIPinchGestureRecognizer.class]&&[b isKindOfClass:UIPanGestureRecognizer.class])||
+           ([b isKindOfClass:UIPinchGestureRecognizer.class]&&[a isKindOfClass:UIPanGestureRecognizer.class]);
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+    UIView *view=touch.view;
+    return self.editing&&(view==self||[view isKindOfClass:GMMarker.class]);
+}
+- (NSString *)rangeKeyForStick:(NSString *)key {
+    if([key isEqual:@"LS"])return @"radius";
+    return [self.mapper.profile[@"swipeRight"] boolValue]?@"cameraRange":@"rightRadius";
+}
+- (double)rangeFractionForStick:(NSString *)key {
+    NSString *setting=[self rangeKeyForStick:key];
+    return [(self.mapper.profile[setting] ?: @.55) doubleValue];
+}
+- (void)onStickPinch:(UIPinchGestureRecognizer *)pinch {
+    if(pinch.state==UIGestureRecognizerStateBegan) {
+        self.pinchStick=[self stickNearPinch:pinch];
+        if(!self.pinchStick)return;
+        self.pinchRadius=[self rangeFractionForStick:self.pinchStick];
+        [self closeSubpanels];
+        self.panelCollapsed=NO;
+        self.inspectorOpen=YES;
+        [self.mapper selectMarker:self.pinchStick];
+    }
+    if(!self.pinchStick)return;
+    if(pinch.state==UIGestureRecognizerStateChanged||pinch.state==UIGestureRecognizerStateEnded) {
+        NSString *setting=[self rangeKeyForStick:self.pinchStick];
+        double maximum=[setting isEqual:@"cameraRange"]?.90:.25;
+        self.mapper.profile[setting]=@(gm_clamp(self.pinchRadius*pinch.scale,.04,maximum));
+        [self refresh];
+        [self layoutIfNeeded];
+    }
+    if(pinch.state==UIGestureRecognizerStateEnded||pinch.state==UIGestureRecognizerStateCancelled) {
+        self.pinchStick=nil;
+        [self.mapper save];
+        [self refresh];
+    }
+}
 - (void)onPan:(UIPanGestureRecognizer *)pan {
+    if(self.pinchStick)return;
     GMMarker *m=(GMMarker *)pan.view;
     UIGestureRecognizerState state=pan.state;
     if(state==UIGestureRecognizerStateBegan) {
@@ -505,7 +571,6 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
 
     NSString *selected=self.mapper.selectedKey;
     BOOL ls=[selected isEqual:@"LS"],rs=[selected isEqual:@"RS"],stick=ls||rs;
-    BOOL swipe=rs&&[self.mapper.profile[@"swipeRight"] boolValue];
     CGFloat insH=rs?152:ls?113:84;
     _inspector.frame=CGRectMake(x,MAX(CGRectGetMaxY(_panel.frame)+5,h-safe.bottom-insH-6),panelW,insH);
     _selectionLabel.frame=CGRectMake(12,4,panelW-140,32);
@@ -521,12 +586,21 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
         _advancedSliders[k].frame=CGRectMake(125,yy,panelW-139,30);
     }
 
-    if(stick&&!swipe) {
+    if(stick) {
         CGPoint cp=[self.mapper markerPointFor:selected]; CGRect gb=GMGameBounds(self.mapper.window);
         CGFloat shortSide=MIN(gb.size.width,gb.size.height);
-        CGFloat rad=shortSide*[self.mapper.profile[ls?@"radius":@"rightRadius"] doubleValue];
+        CGFloat rad=shortSide*[self rangeFractionForStick:selected];
         _rangePreview.frame=CGRectMake(cp.x-rad,cp.y-rad,rad*2,rad*2);
         _rangePreview.layer.cornerRadius=rad;
+        CGRect visible=CGRectInset(gb,2,2);
+        if(self.mapper.overlayWindow) {
+            CGRect inWindow=[self.mapper.window convertRect:visible toWindow:self.mapper.overlayWindow];
+            visible=[self convertRect:inWindow fromView:self.mapper.overlayWindow];
+        }
+        CAShapeLayer *clip=[CAShapeLayer layer];
+        clip.frame=_rangePreview.bounds;
+        clip.path=[UIBezierPath bezierPathWithRect:[_rangePreview convertRect:visible fromView:self]].CGPath;
+        _rangePreview.layer.mask=clip;
     }
     for(NSString *k in _markers) {
         GMMarker *m=_markers[k]; CGFloat size=GMStickKey(k)?54:42;
@@ -579,7 +653,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
         BOOL radius=[k.lowercaseString hasSuffix:@"radius"];
         label.text=radius?[NSString stringWithFormat:@"%@ %.0f%%",rs&&swipe?@"滑动速度":@"范围",v*100]:[NSString stringWithFormat:@"灵敏度 %.0f%%",v*100];
     }
-    _rangePreview.hidden=!self.editing||!active||!(ls||(rs&&!swipe))||(!self.inspectorOpen&&!self.dragging);
+    _rangePreview.hidden=!self.editing||!active||!(ls||rs)||(!self.inspectorOpen&&!self.pinchStick);
     for(NSString *k in self.markers) {
         GMMarker *m=self.markers[k]; BOOL on=[self.mapper bindingOn:k], chosen=[k isEqual:selected];
         m.hidden=!self.editing||!on;
@@ -618,7 +692,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
     if (self.active) [self ensureTop];
-    NSLog(@"[GamepadMapper 1.8] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"[GamepadMapper 1.9] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
 - (void)onControllerChange:(NSNotification *)n {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -727,7 +801,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
     if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
     if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
-    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.8] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.9] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
 }
 - (void)ensureTop {
     if (!self.active || self.filePicker) return;
@@ -992,7 +1066,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.8\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nRight requested motion: %.3f pt\nRight accepted motion: %.3f pt\nRight no-progress frames (excluding warmup): %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,self.rightRequestedDistance,self.rightDeliveredDistance,(unsigned long)self.rightNoProgressFrames,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.9\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nRight requested motion: %.3f pt\nRight accepted motion: %.3f pt\nRight no-progress frames (excluding warmup): %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,self.rightRequestedDistance,self.rightDeliveredDistance,(unsigned long)self.rightNoProgressFrames,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {
@@ -1031,13 +1105,10 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     }
     return radius;
 }
-- (GMRect)cameraLimits:(CGPoint)center {
-    GMRect limits=[self stickLimits:@"RS"];
-    CGRect r=self.overlay.testing?[self inputWindow].bounds:GMGameBounds(self.window);
-    // Default to the visible game area and honor explicit profile overrides.
+- (double)cameraRadius {
+    CGRect bounds=self.overlay.testing?[self inputWindow].bounds:GMGameBounds(self.window);
     double fraction=[(self.profile[@"cameraRange"] ?: @.55) doubleValue];
-    double range=MIN(r.size.width,r.size.height)*fraction;
-    return gm_camera_bounds((GMPoint){center.x,center.y},limits,range);
+    return MIN(bounds.size.width,bounds.size.height)*fraction;
 }
 - (BOOL)longSeedSafe:(CGPoint)seed center:(CGPoint)center window:(UIWindow *)w {
     UIView *target=[w hitTest:center withEvent:nil];
@@ -1057,13 +1128,14 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     if([self.touch has:key]) return YES;
     CGPoint center=[self stickCenter:key]; UIWindow *w=[self inputWindow];
     if(!left && [self.profile[@"swipeRight"] boolValue]) {
-        GMRect limits=[self cameraLimits:center];
+        GMRect limits=[self stickLimits:@"RS"];
+        double radius=[self cameraRadius];
         GMPoint d={sample.vector.x,sample.vector.y*[self.profile[@"rightVertical"] doubleValue]};
         GMPoint anchor={center.x,center.y};
-        GMSwipeStep probe=gm_swipe_step(anchor,d,limits);
+        GMSwipeStep probe=gm_circle_swipe_step(anchor,d,limits,anchor,radius);
         if((self.rightPacePending && [self.profile[@"rightLong"] boolValue]) ||
             hypot(probe.next.x-anchor.x,probe.next.y-anchor.y)<1e-7) {
-            GMPoint seed=gm_camera_seed(anchor,limits,d,true);
+            GMPoint seed=gm_circle_camera_seed(anchor,limits,radius,d,true);
             CGPoint candidate=CGPointMake(seed.x,seed.y);
             if([self longSeedSafe:candidate center:center window:w]) center=candidate;
         }
@@ -1101,19 +1173,20 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     if(!gm_hold_ready(self.inputFrame,self.rightBeganFrame,settle)) return;
     UIWindow *w=[self inputWindow];
     CGPoint center=[self stickCenter:@"RS"];
-    GMPoint anchor={center.x,center.y}; GMRect limits=[self cameraLimits:center];
+    GMPoint anchor={center.x,center.y}; GMRect limits=[self stickLimits:@"RS"];
+    double radius=[self cameraRadius];
     GMPoint from={self.rightPoint.x,self.rightPoint.y};
     GMPoint delta=budget.request;
     BOOL longStroke=[self.profile[@"rightLong"] boolValue], paced=[self.profile[@"rightPaced"] boolValue];
-    GMCameraPlan plan=gm_camera_plan(from,anchor,delta,limits,longStroke,paced);
+    GMCameraPlan plan=gm_circle_camera_plan(from,anchor,delta,limits,radius,longStroke,paced);
     // An anchor exactly on the usable boundary cannot start a new drag toward
     // that edge. Recover only if the alternative lands in the same safe view.
-    GMSwipeStep anchorProbe=gm_swipe_step(anchor,delta,limits);
+    GMSwipeStep anchorProbe=gm_circle_swipe_step(anchor,delta,limits,anchor,radius);
     if(!longStroke && plan.rolloverNeeded &&
        hypot(anchorProbe.next.x-anchor.x,anchorProbe.next.y-anchor.y)<=1e-7) {
-        GMPoint seed=gm_camera_seed(anchor,limits,delta,true);
+        GMPoint seed=gm_circle_camera_seed(anchor,limits,radius,delta,true);
         if([self longSeedSafe:CGPointMake(seed.x,seed.y) center:center window:w]) {
-            longStroke=YES; plan=gm_camera_plan(from,anchor,delta,limits,YES,paced);
+            longStroke=YES; plan=gm_circle_camera_plan(from,anchor,delta,limits,radius,YES,paced);
         }
     }
     // A fresh down must stay on the same UIKit hit surface as the marked anchor.
@@ -1121,7 +1194,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     if(longStroke && !paced) {
         for(size_t i=0;i<plan.count;i++) if(plan.segments[i].restart &&
             ![self longSeedSafe:CGPointMake(plan.segments[i].start.x,plan.segments[i].start.y) center:center window:w]) {
-            plan=gm_camera_plan(from,anchor,delta,limits,false,false);break;
+            plan=gm_circle_camera_plan(from,anchor,delta,limits,radius,false,false);break;
         }
     }
     unsigned long long epoch=self.inputEpoch;
@@ -1148,9 +1221,9 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
         }
     }
     if(paced && plan.rolloverNeeded && hypot(plan.remaining.x,plan.remaining.y)>1e-7) {
-        GMPoint seed=gm_camera_seed(anchor,limits,plan.remaining,longStroke);
+        GMPoint seed=gm_circle_camera_seed(anchor,limits,radius,plan.remaining,longStroke);
         if(longStroke&&![self longSeedSafe:CGPointMake(seed.x,seed.y) center:center window:w]) seed=anchor;
-        GMSwipeStep probe=gm_swipe_step(seed,plan.remaining,limits);
+        GMSwipeStep probe=gm_circle_swipe_step(seed,plan.remaining,limits,anchor,radius);
         if(hypot(probe.next.x-seed.x,probe.next.y-seed.y)<=1e-7) return;
         // Expose End and the next Began in DIFFERENT display-link ticks.
         if(![self.touch flush]||epoch!=self.inputEpoch) return;
