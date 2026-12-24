@@ -5,13 +5,11 @@ extern "C" {
     fn legacy_ui_set(window:*mut sdl2_sys::SDL_Window,json:*const c_char,status:*const c_char,busy:bool)->bool;
     fn legacy_ui_import(window:*mut sdl2_sys::SDL_Window,path:*mut c_char,capacity:usize)->bool;
     fn legacy_ui_play(window:*mut sdl2_sys::SDL_Window)->i32;
-    fn legacy_ui_mode(window:*mut sdl2_sys::SDL_Window)->i32;
-    fn legacy_ui_orientation(window:*mut sdl2_sys::SDL_Window)->i32;
     fn legacy_ui_delete(window:*mut sdl2_sys::SDL_Window,filename:*mut c_char,capacity:usize)->bool;
     fn legacy_ui_reload(window:*mut sdl2_sys::SDL_Window)->bool;
     fn legacy_ui_remove(window:*mut sdl2_sys::SDL_Window);
 }
-pub struct Launch {pub render_scale:u32, pub path:PathBuf, pub orientation:&'static str, pub id:String, pub compatibility:bool, pub rotation_override:Option<&'static str>, _video:sdl2::VideoSubsystem, _sdl:sdl2::Sdl}
+pub struct Launch {pub render_scale:u32, pub path:PathBuf, pub orientation:&'static str, pub id:String, pub compatibility:bool, _video:sdl2::VideoSubsystem, _sdl:sdl2::Sdl}
 use std::sync::atomic::{AtomicBool, Ordering};
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 static STOP_READY: AtomicBool = AtomicBool::new(false);
@@ -66,8 +64,6 @@ pub fn show(documents:&Path)->Result<Option<Launch>,String> {
     let mut notice=String::new();
     let mut job:Option<JoinHandle<Result<Game,String>>>=None;
     let mut selecting=false;
-    let mut mode=0;
-    let mut rotation_mode=0;
     let mut dirty=true;
     loop {
         for event in events.poll_iter() {
@@ -107,8 +103,6 @@ pub fn show(documents:&Path)->Result<Option<Launch>,String> {
                     if let Some(game)=games.get(selected as usize).filter(|g|g.valid) {
                         let path=game.path.clone();
                         selecting=true;
-                        mode=unsafe{legacy_ui_mode(window.raw())};
-                        rotation_mode=unsafe{legacy_ui_orientation(window.raw())};
                         notice="正在检查游戏… / Checking game…".to_owned();
                         job=Some(thread::spawn(move||catalog::inspect(&path,true)));
                         dirty=true;
@@ -120,12 +114,10 @@ pub fn show(documents:&Path)->Result<Option<Launch>,String> {
             let result=job.take().unwrap().join().unwrap_or_else(|_|Err("Could not read IPA".into()));
             match result {
                 Ok(game) if selecting=>{
-                    let compatibility=mode==2 || (mode==0 && game.id.eq_ignore_ascii_case("jp.co.capcom.biovscn"));
-                    // UI names are interface orientation, opposite of device rotation.
-                    let rotation_override=match rotation_mode {1=>Some("--landscape-right"),2=>Some("--landscape-left"),_=>None};
+                    let compatibility=game.id.eq_ignore_ascii_case("jp.co.capcom.biovscn");
                     let offset=std::fs::metadata(documents.join("host-log.txt")).map(|m|m.len()).unwrap_or(0);
                     let report=serde_json::json!({"title":game.title,"id":game.id,"version":game.version,"orientation":game.orientation,
-                        "compatibility":compatibility,"mode":mode,"cpu_backend":"interpreter","rotation_override":rotation_override,"log_offset":offset});
+                        "compatibility":compatibility,"cpu_backend":"interpreter","log_offset":offset});
                     // Keep the launch identity outside the rolling log tail.
                     let _=std::fs::write(documents.join("legacy-last-launch.json"),report.to_string());
                     eprintln!("[LegacyHLE] launch {} ({}) from {}",game.title,game.id,game.path.display());
@@ -133,9 +125,9 @@ pub fn show(documents:&Path)->Result<Option<Launch>,String> {
                     // Destroy the temporary SDL window before creating the game window.
                     drop(events); drop(window);
                     let render_scale = if game.id=="com.nexon.kartriderrush.iphone" && game.title=="跑跑卡丁车 HD" {
-                        match mode { 0=>4, 1=>2, _=>1 }
+                        4
                     } else { 1 };
-                    return Ok(Some(Launch{render_scale,path:game.path,orientation:game.orientation,id:game.id,compatibility,rotation_override,_video:video,_sdl:sdl}));
+                    return Ok(Some(Launch{render_scale,path:game.path,orientation:game.orientation,id:game.id,compatibility,_video:video,_sdl:sdl}));
                 }
                 Ok(game)=>{notice=format!("已导入 / Imported: {}",game.title); games=catalog::list(&dir);}
                 Err(error)=>{notice=error;}

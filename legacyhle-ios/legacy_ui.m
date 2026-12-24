@@ -196,8 +196,6 @@ void legacy_surface(const unsigned char *pixels, unsigned w, unsigned h) {
 @property(nonatomic,retain) UIButton *importButton;
 @property(nonatomic,retain) UIButton *refreshButton;
 @property(nonatomic,retain) NSArray *games;
-@property(nonatomic,retain) UISegmentedControl *mode;
-@property(nonatomic,retain) UISegmentedControl *rotation;
 @property(nonatomic,copy) NSString *picked;
 @property(nonatomic,copy) NSString *deleteName;
 @property(nonatomic) NSInteger selected;
@@ -223,14 +221,10 @@ void legacy_surface(const unsigned char *pixels, unsigned w, unsigned h) {
     [refresh addTarget:self action:@selector(reloadGames) forControlEvents:UIControlEventTouchUpInside];self.refreshButton=refresh;
     UIStackView *toolbar=[[[UIStackView alloc]initWithArrangedSubviews:@[import,refresh]]autorelease];toolbar.axis=UILayoutConstraintAxisHorizontal;toolbar.spacing=10;toolbar.distribution=UIStackViewDistributionFillProportionally;
     [toolbar.heightAnchor constraintEqualToConstant:44].active=YES;
-    UISegmentedControl *mode=[[[UISegmentedControl alloc]initWithItems:@[@"自动",@"标准",@"兼容"]]autorelease];
-    mode.selectedSegmentIndex=0;self.mode=mode;
-    UISegmentedControl *rotation=[[[UISegmentedControl alloc]initWithItems:@[@"方向自动",@"左横屏",@"右横屏"]]autorelease];
-    rotation.selectedSegmentIndex=0;self.rotation=rotation;
     UILabel *status=[[[UILabel alloc]init]autorelease];status.font=[UIFont systemFontOfSize:13];status.textColor=UIColor.secondaryLabelColor;status.numberOfLines=2;self.status=status;
     [status setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     UITableView *table=[[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStylePlain]autorelease];table.delegate=self;table.dataSource=self;table.rowHeight=64;table.backgroundColor=[UIColor colorWithRed:.09 green:.12 blue:.17 alpha:1];table.layer.cornerRadius=12;table.clipsToBounds=YES;self.table=table;
-    UIStackView *stack=[[[UIStackView alloc]initWithArrangedSubviews:@[title,subtitle,toolbar,mode,rotation,status,table]]autorelease];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=12;stack.translatesAutoresizingMaskIntoConstraints=NO;
+    UIStackView *stack=[[[UIStackView alloc]initWithArrangedSubviews:@[title,subtitle,toolbar,status,table]]autorelease];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=12;stack.translatesAutoresizingMaskIntoConstraints=NO;
     [self addSubview:stack];UILayoutGuide *safe=self.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:18],
@@ -240,7 +234,7 @@ void legacy_surface(const unsigned char *pixels, unsigned w, unsigned h) {
     ]];
     return self;
 }
-- (void)dealloc {[_mode release];[_rotation release];[_table release];[_status release];[_importButton release];[_refreshButton release];[_games release];[_picked release];[_deleteName release];[super dealloc];}
+- (void)dealloc {[_table release];[_status release];[_importButton release];[_refreshButton release];[_games release];[_picked release];[_deleteName release];[super dealloc];}
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {return self.games.count;}
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     static NSString *ident=@"game";
@@ -312,7 +306,6 @@ bool legacy_ui_set(SDL_Window *sdl,const char *json,const char *status,bool busy
         view.table.userInteractionEnabled=!busy;
         NSString *notice=[NSString stringWithUTF8String:status];
         view.status.text=notice.length?notice:(view.games.count?@"点击启动 · 左滑删除":@"暂无游戏。点击“导入 IPA”或将文件放入 Games 文件夹。");
-        view.mode.enabled=!busy;view.rotation.enabled=!busy;
         [view.table reloadData];return true;
     }
 }
@@ -327,7 +320,6 @@ int32_t legacy_ui_play(SDL_Window *sdl) {
     LegacyLibrary *v=legacyOverlay(sdl);if(!v)return -1;
     int32_t selected=(int32_t)v.selected;v.selected=-1;return selected;
 }
-int32_t legacy_ui_orientation(SDL_Window *sdl) {return (int32_t)legacyOverlay(sdl).rotation.selectedSegmentIndex;}
 bool legacy_ui_delete(SDL_Window *sdl,char *filename,size_t capacity) {
     LegacyLibrary *view=legacyOverlay(sdl);
     if(!view.deleteName)return false;
@@ -354,7 +346,6 @@ void legacy_mapper_viewport(SDL_Window *sdl,double x,double y,double width,doubl
             objc_setAssociatedObject(window,key,[NSValue valueWithCGRect:rect],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
-int32_t legacy_ui_mode(SDL_Window *sdl) {return (int32_t)legacyOverlay(sdl).mode.selectedSegmentIndex;}
 bool legacy_ui_reload(SDL_Window *sdl) {
     LegacyLibrary *v=legacyOverlay(sdl);BOOL should=v.refresh;v.refresh=NO;return should;
 }

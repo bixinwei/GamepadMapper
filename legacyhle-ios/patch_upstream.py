@@ -97,7 +97,7 @@ edit('src/fs.rs','            ds_resource_overlay::mount(&mut bundle_node, bundl
 # Keep game-local compatibility paths in the inherited framework code; only
 # replace the application's identity/package/launcher. No game IPA bundled.
 p=root/'tools/ios-ci/package_host.py';s=p.read_text()
-s=s.replace("VERSION='0.92.6'","VERSION='1.0.13'").replace("BUILD='114'","BUILD='14'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
+s=s.replace("VERSION='0.92.6'","VERSION='1.0.14'").replace("BUILD='114'","BUILD='15'").replace("dev.somjs.deadspacelegacy.nojithost","com.bixinwei.legacyhle")
 s=s.replace("DSNoJITHost","LegacyHLE").replace("DeadSpaceMobile-Restored","LegacyHLE")
 s=s.replace("f'DS-NoJIT-{model}-Host-{VERSION}-unsigned.ipa'","f'LegacyHLE-{model}-{VERSION}-unsigned.ipa'")
 s=s.replace("Native resource launcher with Play, Import, Options and Saves","Native game library, IPA import and launch")
@@ -113,7 +113,7 @@ p.write_text(s)
 # rather than displaying texture, save-editor, or game-specific IAP controls.
 import plistlib
 settings=root/'tools/ios-ci/Settings.bundle/Root.plist'
-settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.13','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. Game saves are stored separately from imported IPA files.'}], 'StringsTable':'Root'}))
+settings.write_bytes(plistlib.dumps({'PreferenceSpecifiers':[{'Type':'PSGroupSpecifier','Title':'LegacyHLE 1.0.14','FooterText':'Import unencrypted ARM32 IPAs from Files. Per-game options are stored in touchHLE_options.txt. Game saves are stored separately from imported IPA files.'}], 'StringsTable':'Root'}))
 # Never use the original strict AOT backend for arbitrary inputs.
 print("PASS: b114 general-purpose interpreted host, catalog, UIKit library and independent identity")
 
@@ -602,13 +602,7 @@ edit('src/ios_host.rs', '        std::env::set_var("TOUCHHLE_IOS_DISPLAY", "0");
      '''        std::env::set_var("TOUCHHLE_IOS_DISPLAY", "0");
         std::env::set_var("TOUCHHLE_CPU_BACKEND", "interpreter");
         std::env::set_var("LEGACYHLE_GUEST_ID", &game.id);
-        if game.rotation_override.is_none() {
-            std::env::set_var("LEGACYHLE_FOLLOW_LANDSCAPE", "1");
-        } else {
-            std::env::remove_var("LEGACYHLE_FOLLOW_LANDSCAPE");
-        }''')
-edit('src/ios_host.rs','        if game.render_scale>1 {','''        if let Some(arg)=game.rotation_override { args.push(arg.to_owned()); }
-        if game.render_scale>1 {''')
+        std::env::set_var("LEGACYHLE_FOLLOW_LANDSCAPE", "1");''')
 
 # In Auto, let UIKit pick either landscape side while the guest keeps its
 # logical landscape orientation. A portrait/landscape transition still works.
@@ -625,8 +619,7 @@ edit('src/window.rs', '        if new_orientation == self.device_orientation {',
      '''        #[cfg(target_os = "ios")]
         if std::env::var_os("LEGACYHLE_GUEST_ID").is_some() {
             let is_landscape = |side| matches!(side, DeviceOrientation::LandscapeLeft | DeviceOrientation::LandscapeRight);
-            let follows_phone = std::env::var_os("LEGACYHLE_FOLLOW_LANDSCAPE").is_some();
-            if !follows_phone || (is_landscape(self.device_orientation) && is_landscape(new_orientation)) {
+            if is_landscape(self.device_orientation) && is_landscape(new_orientation) {
                 return;
             }
         }
