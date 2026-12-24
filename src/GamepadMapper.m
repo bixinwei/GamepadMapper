@@ -23,7 +23,7 @@ static NSArray<NSString *> *GMMarkersForButton(NSString *key) {
     });
     return groups[key]?:@[];
 }
-static UIColor *GMAccent(void) { return [UIColor colorWithRed:0.25 green:0.86 blue:0.65 alpha:1]; }
+static UIColor *GMAccent(void) { return [UIColor colorWithRed:0.16 green:0.90 blue:0.98 alpha:1]; }
 static NSString *GMOrientation(UIWindow *w) { return w.bounds.size.width>=w.bounds.size.height?@"landscape":@"portrait"; }
 // UIInterfaceOrientation uses the opposite landscape naming to UIDeviceOrientation.
 static NSString *GMLandscapeSide(UIWindow *w) {
@@ -277,6 +277,13 @@ static UIButton *GMButton(NSString *title,id target,SEL action) {
     [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; b.backgroundColor=[UIColor colorWithRed:.17 green:.22 blue:.29 alpha:1];
     b.layer.cornerRadius=9; if(action) [b addTarget:target action:action forControlEvents:UIControlEventTouchUpInside]; return b;
 }
+static void GMSetIcon(UIButton *button, NSString *symbol, NSString *label) {
+    UIImageSymbolConfiguration *size=[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightMedium];
+    [button setImage:[UIImage systemImageNamed:symbol withConfiguration:size] forState:UIControlStateNormal];
+    [button setTitle:nil forState:UIControlStateNormal];
+    button.tintColor=GMAccent();
+    button.accessibilityLabel=label;
+}
 static NSArray<NSString *> *GMLeftOptions(void) { return @[@"deadzone",@"sensitivity",@"radius",@"leftPower",@"leftMin",@"outer",@"smoothing"]; }
 static NSArray<NSString *> *GMRightOptions(void) { return @[@"rightDeadzone",@"rightSensitivity",@"rightRadius",@"rightPower",@"rightVertical",@"rightOuter",@"rightSmoothing",@"cameraRange"]; }
 static NSArray<NSString *> *GMExtraRightOptions(void) { return @[@"rightDeadzone",@"rightSensitivity",@"rightRadius",@"rightPower",@"rightVertical",@"rightOuter",@"rightSmoothing",@"rightMin"]; }
@@ -306,13 +313,13 @@ static UILabel *GMLabel(CGFloat size) { UILabel *l=[UILabel new]; l.font=[UIFont
 @end
 
 static UIView *GMEditorCard(void) {
-    UIView *v=[UIView new]; v.backgroundColor=[UIColor colorWithRed:.08 green:.12 blue:.18 alpha:.97];
+    UIView *v=[UIView new]; v.backgroundColor=[UIColor colorWithRed:.10 green:.11 blue:.14 alpha:.97];
     v.layer.cornerRadius=12; v.layer.borderWidth=1; v.layer.borderColor=[UIColor colorWithWhite:1 alpha:.12].CGColor;
     v.hidden=YES; return v;
 }
 static void GMButtonHighlight(UIButton *b, BOOL selected) {
-    b.backgroundColor=selected?[UIColor colorWithRed:.08 green:.40 blue:.36 alpha:1]:[UIColor colorWithRed:.17 green:.22 blue:.29 alpha:1];
-    [b setTitleColor:selected?[UIColor colorWithRed:.66 green:1 blue:.90 alpha:1]:UIColor.whiteColor forState:UIControlStateNormal];
+    b.backgroundColor=selected?[GMAccent() colorWithAlphaComponent:.20]:[UIColor colorWithRed:.17 green:.19 blue:.23 alpha:1];
+    [b setTitleColor:selected?GMAccent():UIColor.whiteColor forState:UIControlStateNormal];
 }
 static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger columns, CGFloat spacing) {
     if (!columns) return;
@@ -326,7 +333,8 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     self.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     self.backgroundColor=UIColor.clearColor; self.multipleTouchEnabled=YES;
     _markers=[NSMutableDictionary new];
-    _bubble=GMButton(@"GM",self,@selector(onBubble)); _bubble.backgroundColor=[UIColor colorWithRed:.10 green:.16 blue:.21 alpha:.82];
+    _bubble=GMButton(nil,self,@selector(onBubble)); _bubble.backgroundColor=[UIColor colorWithRed:.10 green:.11 blue:.14 alpha:.92];
+    GMSetIcon(_bubble,@"gamecontroller",@"手柄映射");
     _bubble.layer.borderWidth=1; _bubble.layer.borderColor=GMAccent().CGColor; [self addSubview:_bubble];
     UIPanGestureRecognizer *bubblePan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onBubblePan:)];
     bubblePan.cancelsTouchesInView=YES; [_bubble addGestureRecognizer:bubblePan];
@@ -334,10 +342,10 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     _panel=GMEditorCard(); _panel.accessibilityIdentifier=@"gm.editor.toolbar"; [self addSubview:_panel];
     _status=GMLabel(11); _status.adjustsFontSizeToFitWidth=YES; _status.minimumScaleFactor=.75; [_panel addSubview:_status];
     _enableButton=GMButton(@"映射关闭",self,@selector(onEnable)); [_panel addSubview:_enableButton];
-    _addButton=GMButton(@"+ 按键",self,@selector(onPalette)); [_panel addSubview:_addButton];
-    _moreButton=GMButton(@"更多",self,@selector(onMore)); [_panel addSubview:_moreButton];
-    _collapseButton=GMButton(@"收起",self,@selector(onCollapse)); [_panel addSubview:_collapseButton];
-    _saveButton=GMButton(@"保存",self,@selector(onClose)); [_panel addSubview:_saveButton];
+    _addButton=GMButton(nil,self,@selector(onPalette)); GMSetIcon(_addButton,@"plus.circle",@"添加按键"); [_panel addSubview:_addButton];
+    _moreButton=GMButton(nil,self,@selector(onMore)); GMSetIcon(_moreButton,@"gearshape",@"映射设置"); [_panel addSubview:_moreButton];
+    _collapseButton=GMButton(nil,self,@selector(onCollapse)); GMSetIcon(_collapseButton,@"minus.circle",@"收起面板"); [_panel addSubview:_collapseButton];
+    _saveButton=GMButton(@"应用",self,@selector(onClose)); [_panel addSubview:_saveButton];
     _trashTarget=GMButton(@"拖到此处删除",self,NULL); _trashTarget.backgroundColor=[UIColor colorWithRed:.55 green:.16 blue:.19 alpha:1];
     _trashTarget.userInteractionEnabled=NO; _trashTarget.hidden=YES; [_panel addSubview:_trashTarget];
 
@@ -362,6 +370,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     _inspector=GMEditorCard(); _inspector.accessibilityIdentifier=@"gm.editor.properties"; [self addSubview:_inspector];
     _selectionLabel=GMLabel(14); [_inspector addSubview:_selectionLabel];
     _selectedDelete=GMButton(@"删除",self,@selector(onSelectedDelete)); [_inspector addSubview:_selectedDelete];
+    GMSetIcon(_selectedDelete,@"trash",@"删除选中按键"); _selectedDelete.tintColor=UIColor.systemRedColor;
     _dismissInspector=GMButton(@"完成",self,@selector(onDismissInspector)); [_inspector addSubview:_dismissInspector];
     NSMutableArray *modes=[NSMutableArray new];
     for(NSString *title in @[@"点按",@"长按",@"极速点按"]) {
@@ -476,12 +485,18 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     [super layoutSubviews]; CGFloat w=self.bounds.size.width,h=self.bounds.size.height; UIEdgeInsets safe=self.safeAreaInsets;
     CGFloat bx=gm_clamp(w*[self.mapper.profile[@"bubbleX"] doubleValue],safe.left+23,MAX(safe.left+23,w-safe.right-23));
     CGFloat by=gm_clamp(h*[self.mapper.profile[@"bubbleY"] doubleValue],safe.top+18,MAX(safe.top+18,h-safe.bottom-18));
-    _bubble.frame=CGRectMake(bx-21,by-16,42,32);
-    CGFloat panelW=MIN(MAX(0,w-safe.left-safe.right-12),500), x=safe.left+(w-safe.left-safe.right-panelW)/2;
-    _panel.frame=CGRectMake(x,safe.top+6,panelW,67);
-    GMButtonRow(@[_enableButton,_addButton,_moreButton,_collapseButton,_saveButton],CGRectMake(6,6,panelW-12,35),5,5);
-    _status.frame=CGRectMake(10,43,panelW-20,18);
-    _trashTarget.frame=CGRectMake(6,6,panelW-12,55);
+    _bubble.frame=CGRectMake(bx-17,by-17,34,34);
+    _bubble.layer.cornerRadius=17;
+    CGFloat panelW=MIN(MAX(0,w-safe.left-safe.right-12),420), x=safe.left+(w-safe.left-safe.right-panelW)/2;
+    _panel.frame=CGRectMake(x,safe.top+6,panelW,64);
+    CGFloat actionW=MIN(42,panelW*.13), gutter=5, leading=7, applyW=MIN(68,panelW*.20);
+    CGFloat applyX=panelW-leading-applyW;
+    CGFloat controlsX=applyX-2*gutter-3*actionW-9;
+    _enableButton.frame=CGRectMake(leading,6,MAX(0,controlsX-leading-7),34);
+    GMButtonRow(@[_addButton,_moreButton,_collapseButton],CGRectMake(controlsX,6,3*actionW+2*gutter,34),3,gutter);
+    _saveButton.frame=CGRectMake(applyX,6,applyW,34);
+    _status.frame=CGRectMake(10,42,panelW-20,16);
+    _trashTarget.frame=CGRectMake(6,6,panelW-12,52);
     _palette.frame=CGRectMake(x,CGRectGetMaxY(_panel.frame)+5,panelW,134);
     _paletteLabel.frame=CGRectMake(9,5,panelW-18,20);
     GMButtonRow(_paletteKeys,CGRectMake(6,29,panelW-12,99),6,5);
@@ -539,7 +554,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
 - (void)refresh {
     [self syncMarkers]; BOOL open=self.editing&&!self.panelCollapsed;
     _panel.hidden=!open; _bubble.hidden=self.testing||open;
-    [_bubble setTitle:self.editing?@"面板":@"GM" forState:UIControlStateNormal];
+    _bubble.accessibilityLabel=self.editing?@"展开映射面板":@"手柄映射";
     if(!_bubble.hidden) [self bringSubviewToFront:_bubble];
     _palette.hidden=!open||!self.paletteOpen||self.dragging;
     _morePanel.hidden=!open||!self.moreOpen||self.dragging;
@@ -551,7 +566,9 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     for(UIView *v in @[_status,_enableButton,_addButton,_moreButton,_collapseButton,_saveButton]) v.hidden=self.dragging;
     _testTarget.hidden=!self.testing; _testLS.hidden=!self.testing; _testRS.hidden=!self.testing; _testResult.hidden=!self.testing; _exitTest.hidden=!self.testing;
     [_enableButton setTitle:self.mapper.enabled?@"映射开启":@"映射关闭" forState:UIControlStateNormal]; GMButtonHighlight(_enableButton,self.mapper.enabled);
-    GMButtonHighlight(_addButton,self.paletteOpen); GMButtonHighlight(_moreButton,self.moreOpen); GMButtonHighlight(_saveButton,YES);
+    GMButtonHighlight(_addButton,self.paletteOpen); GMButtonHighlight(_moreButton,self.moreOpen);
+    _saveButton.backgroundColor=[UIColor colorWithRed:.12 green:.69 blue:.43 alpha:1];
+    [_saveButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     _status.text=[self.mapper statusText];
     for(NSUInteger i=0;i<_paletteKeys.count;i++) GMButtonHighlight(_paletteKeys[i],[self.mapper bindingOn:GMKeys()[i]]);
     BOOL fix=[self.mapper touchRepairSelected];
@@ -611,7 +628,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     self.topTimer=[NSTimer timerWithTimeInterval:3.0 target:self selector:@selector(onTopTimer:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.topTimer forMode:NSRunLoopCommonModes];
     if (self.active) [self ensureTop];
-    NSLog(@"[GamepadMapper 1.6] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
+    NSLog(@"[GamepadMapper 1.7] loaded in %@",NSBundle.mainBundle.bundleIdentifier);
 }
 - (void)onControllerChange:(NSNotification *)n {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -720,7 +737,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
     if (ow.alpha<.99) { ow.alpha=1; repaired=YES; }
     if (self.overlay.hidden || self.overlay.alpha<.99) { self.overlay.hidden=NO; self.overlay.alpha=1; repaired=YES; }
     if (!ow.userInteractionEnabled || !self.overlay.userInteractionEnabled) { ow.userInteractionEnabled=YES; self.overlay.userInteractionEnabled=YES; repaired=YES; }
-    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.6] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
+    if (repaired) { self.topRepairs++; NSLog(@"[GamepadMapper 1.7] restored overlay, level=%.1f, repairs=%lu",ow.windowLevel,(unsigned long)self.topRepairs); }
 }
 - (void)ensureTop {
     if (!self.active || self.filePicker) return;
@@ -985,7 +1002,7 @@ static void GMButtonRow(NSArray<UIButton *> *buttons, CGRect rect, NSUInteger co
 - (void)writeDiagnostic {
     if (!self.profilePath) return;
     NSString *path=[[self.profilePath stringByDeletingPathExtension] stringByAppendingString:@"-diagnostic.txt"];
-    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.6\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nRight requested motion: %.3f pt\nRight accepted motion: %.3f pt\nRight no-progress frames (excluding warmup): %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,self.rightRequestedDistance,self.rightDeliveredDistance,(unsigned long)self.rightNoProgressFrames,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
+    NSString *report=[NSString stringWithFormat:@"GamepadMapper 1.7\nOS: %@\nBundle: %@\nController: %@\nTest dispatch frames: %lu\nConfirmed UIControl clicks: %lu\nUIKit LS begin/move/end: %lu/%lu/%lu\nUIKit RS begin/move/end: %lu/%lu/%lu\nOverlay checks: %lu\nOverlay repairs: %lu\nOverlay level: %.1f\nRight swipe rollovers: %lu\nRight begin misses: %lu\nRight paced rollovers: %lu\nRight requested motion: %.3f pt\nRight accepted motion: %.3f pt\nRight no-progress frames (excluding warmup): %lu\nStale contacts retired: %lu\nLeft stick starts: %lu\nLeft stick releases: %lu\nLeft stick refreshes: %lu\nLeft stick begin misses: %lu\nTouch repair side: %@\nCurrent landscape side: %@\nTouch repair active: %@\nLast error: %@\n",UIDevice.currentDevice.systemVersion,NSBundle.mainBundle.bundleIdentifier,self.controller.vendorName ?: @"(none)",(unsigned long)(self.touch.sentFrames-self.testFrames),(unsigned long)self.testHits,(unsigned long)self.overlay.testLS.starts,(unsigned long)self.overlay.testLS.moves,(unsigned long)self.overlay.testLS.ends,(unsigned long)self.overlay.testRS.starts,(unsigned long)self.overlay.testRS.moves,(unsigned long)self.overlay.testRS.ends,(unsigned long)self.topChecks,(unsigned long)self.topRepairs,self.overlayWindow.windowLevel,(unsigned long)self.rightRollovers,(unsigned long)self.rightBeginMisses,(unsigned long)self.rightPacedRollovers,self.rightRequestedDistance,self.rightDeliveredDistance,(unsigned long)self.rightNoProgressFrames,(unsigned long)self.staleContacts,(unsigned long)self.leftStarts,(unsigned long)self.leftEnds,(unsigned long)self.leftKeepalives,(unsigned long)self.leftBeginMisses,self.profile[@"touchFixSide"]?:@"off",GMLandscapeSide(self.window),self.touchRepairActive?@"YES":@"NO",self.touch.failure ?: @"(none)"];
     [report writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (NSString *)statusText {

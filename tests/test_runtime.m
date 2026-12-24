@@ -156,6 +156,10 @@ static void testEditorSize(CGSize size, UIEdgeInsets insets, NSString *name) {
     GMAssertTest(editor.markers[@"B"].hidden&&!editor.markers[@"A"].hidden,@"unmapped points crowd edit canvas");
     GMAssertTest(editor.palette.hidden&&editor.inspector.hidden&&editor.morePanel.hidden,@"extra settings visible on main canvas");
     GMAssertTest(CGRectContainsRect(UIEdgeInsetsInsetRect(bounds,insets),editor.panel.frame),@"toolbar outside safe area");
+    for(UIButton *tool in @[editor.addButton,editor.moreButton,editor.collapseButton]) {
+        GMAssertTest([tool imageForState:UIControlStateNormal]!=nil&&tool.accessibilityLabel.length>0,@"toolbar icon or accessible name missing");
+        GMAssertTest(CGRectContainsRect(editor.panel.bounds,tool.frame)&&!CGRectIntersectsRect(tool.frame,editor.saveButton.frame),@"tool overlaps apply action");
+    }
     [editor.addButton sendActionsForControlEvents:UIControlEventTouchUpInside]; [editor layoutIfNeeded];
     GMAssertTest(!editor.palette.hidden&&CGRectContainsRect(UIEdgeInsetsInsetRect(bounds,insets),editor.palette.frame),@"key picker outside safe area");
     captureEditor(canvas,[name stringByAppendingString:@"-add"]);
