@@ -18,6 +18,8 @@ static void GMAssertTest(BOOL ok, NSString *reason) {
 @property(nonatomic) NSUInteger frame;
 @property(nonatomic) NSUInteger lastRSEndFrame;
 @property(nonatomic) BOOL paced;
+@property(nonatomic) BOOL watchRightHold;
+@property(nonatomic) NSUInteger rightOverlapBatches;
 @property(nonatomic) GMPoint rsTravel;
 @property(nonatomic) GMPoint frameTravel;
 @property(nonatomic) CFTimeInterval testNow;
@@ -41,7 +43,7 @@ static void GMAssertTest(BOOL ok, NSString *reason) {
     GMAssertTest([c[@"emitted"] boolValue]&&![c[@"phase"] isEqual:@"ended"],@"move before began dispatch or after end");
     CGPoint old=[c[@"point"] CGPointValue];
     if(!force&&hypot(old.x-p.x,old.y-p.y)<.25) return NO;
-    if([key isEqual:@"RS"]) {
+    if([key hasPrefix:@"RS"]) {
         if(self.missRSMove) { self.missRSMove=NO; return NO; }
         GMPoint move={p.x-old.x,p.y-old.y}, total=self.rsTravel, frame=self.frameTravel;
         self.rsTravel=(GMPoint){total.x+move.x,total.y+move.y};
@@ -57,6 +59,13 @@ static void GMAssertTest(BOOL ok, NSString *reason) {
 }
 - (BOOL)flush {
     if(!self.dirtyMock)return YES;
+    NSUInteger rightContacts=0;
+    for(NSString *key in self.records)
+        if([key hasPrefix:@"RS"]&&![self.records[key][@"phase"] isEqual:@"ended"])rightContacts++;
+    if(self.watchRightHold) {
+        GMAssertTest(rightContacts>0,@"camera handoff released all contacts while the stick was held");
+        if(rightContacts==2)self.rightOverlapBatches++;
+    }
     if(!self.batches)self.firstBatchCount=self.records.count;
     self.batches++;
     for(NSString *k in [self.records.allKeys copy]) {
@@ -357,7 +366,10 @@ static NSString *test(UIWindow *w) {
     GMAssertTest(e.moves>=2&&e.activeCount==3,@"two stick moves and held button missing");
     GMAssertTest(m.leftStarts==1,@"LS unexpected restart");
     // Continuous camera through many rollovers; held LS and button never restart.
+    e.watchRightHold=YES;
     for(int i=0;i<3600;i++)step(m,e,left,right,1./60);
+    GMAssertTest(e.rightOverlapBatches>2,@"camera never established the next contact before releasing the previous one");
+    e.watchRightHold=NO;
     GMAssertTest(m.rightRollovers>2&&m.leftStarts==1&&[e has:@"RT"]&&[e has:@"LS"],@"rollover interrupted independent contact");
     step(m,e,neutral,neutral,1./60);
     GMAssertTest(e.activeCount==1&&[e has:@"RT"],@"neutral did not release both sticks independently");
@@ -370,8 +382,8 @@ static NSString *test(UIWindow *w) {
     for(int i=0;i<2400;i++)step(m,e,left,right,1./120);
     GMAssertTest(m.rightPacedRollovers>2&&[e has:@"LS"],@"paced continuous camera failed");
     step(m,e,left,(GMStickSample){{0,0},true},1./120);
-    GMAssertTest(![e has:@"RS"]&&[e has:@"LS"]&&hypot(m.rightCarry.x,m.rightCarry.y)==0,
-        @"camera deadzone left a touch or stale displacement");
+    GMAssertTest([e has:@"RS"]&&[e has:@"LS"]&&hypot(m.rightCarry.x,m.rightCarry.y)==0,
+        @"camera hysteresis should hold the last touch without applying stale displacement");
     step(m,e,neutral,neutral,1./120);GMAssertTest(!e.activeCount,@"paced release leaked a touch");
     NSString *matrix=testJoystickMatrix();
     return [@"PASS: native editor layout and control interactions, 12 UIKit screenshots (test canvas); H5GG overlay isolation; iOS simulator GMMapper with recording transport: three simultaneous contacts, delayed start, 60s sustained camera and independent LS/RT, transient LS retry, neutral/cancel, 20s paced rollover ordering\n" stringByAppendingString:matrix];

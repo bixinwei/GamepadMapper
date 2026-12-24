@@ -11,7 +11,7 @@ mkdir -p dist
 "$CLANG" -target arm64-apple-ios15.0 -isysroot "$SDK" -fobjc-arc -fblocks -O2 -gline-tables-only \
   -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations \
   -dynamiclib -Wl,-install_name,@rpath/GamepadMapper.dylib \
-  -Wl,-compatibility_version,1.0 -Wl,-current_version,1.9 \
+  -Wl,-compatibility_version,1.0 -Wl,-current_version,2.0 \
   src/GamepadMapper.m src/GMProfile.m src/GMTouchEngine.m src/GMTouchRepair.m src/GMCore.c \
   -framework UIKit -framework Foundation -framework CoreFoundation -framework QuartzCore \
   -framework CoreGraphics -framework GameController -o dist/GamepadMapper.dylib
